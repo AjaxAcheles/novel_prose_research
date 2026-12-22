@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Prose Research</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header class="masthead">
+  <div class="brand"><span class="mark" aria-hidden="true">¶</span><h1>Prose Research</h1></div>
+  <nav aria-label="Dashboard sections"><a href="#scores">Scores</a><a href="#rounds">Rounds</a><a href="#memory">Memory</a><a href="#logs">Logs</a></nav>
+  <span id="connection" role="status">Connecting…</span>
+</header>
+<main>
+  <section class="overview" aria-label="Research status">
+    <div class="current"><div><div class="label" id="run">Current research</div><h2 id="stage">Loading…</h2><p id="round-status"></p></div><div id="quota" hidden><div class="label">Quota retry</div><strong id="countdown"></strong><small id="eta"></small></div></div>
+    <div id="services" class="services"></div>
+  </section>
+  <div id="kpis" class="kpis" aria-label="Research totals"></div>
+  <section class="panel" id="scores">
+    <div class="panel-header"><h2>Score progression</h2><div class="sub" id="chart-meta"></div></div>
+    <div class="chart" id="chart"></div>
+    <p id="chart-detail" class="chart-detail" aria-live="polite">Select a point to inspect its candidate and gates.</p>
+    <div id="legend" class="legend"></div>
+    <div id="gates" class="gates"></div>
+  </section>
+  <section class="panel" id="experiments">
+    <div class="panel-header"><h2>Scene × candidate</h2><div class="controls">
+      <label>Split <select id="split"><option value="">All</option><option value="dev">Dev</option><option value="test">Test</option></select></label>
+      <label>Book <select id="book"><option value="">All books</option></select></label>
+    </div></div>
+    <div class="table-scroll" id="matrix" tabindex="0" aria-label="Scrollable experiment matrix"></div>
+  </section>
+  <section class="panel" id="logs">
+    <div class="panel-header"><h2>Live logs</h2><div id="log-status" class="sub" role="status"></div></div>
+    <div class="log-controls">
+      <div class="tabs" aria-label="Log source"><button id="harness-tab" aria-pressed="true">Harness</button><button id="bot-tab" aria-pressed="false">Telegram bot</button></div>
+      <label><span class="sr-only">Filter log lines</span><input id="log-filter" type="search" placeholder="Filter log lines"></label>
+      <label><span class="sr-only">Lines</span><select id="tail"><option>50</option><option selected>200</option><option>500</option></select></label>
+      <label class="check"><input id="scroll" type="checkbox" checked> Auto-scroll</label>
+    </div>
+    <div id="log-window" class="log-window" tabindex="0" aria-label="Log output"></div>
+  </section>
+  <section class="panel" id="rounds">
+    <div class="panel-header"><h2>Round explorer</h2><button id="champion-toggle" aria-expanded="false" aria-controls="champion">Champion source</button></div>
+    <div id="champion" hidden></div>
+    <div id="round-list"></div>
+  </section>
+  <div class="bottom" id="memory">
+    <section class="panel">
+      <div class="panel-header"><h2>Research memory</h2><button id="jump">Latest entry</button></div>
+      <div id="research-log" class="document research-log"></div>
+      <details><summary>North Star</summary><div id="north-star" class="document"></div></details>
+    </section>
+    <section class="panel">
+      <div class="panel-header"><h2>Telegram review</h2></div>
+      <div id="hitl-stats" class="hitl-stats"></div>
+      <details open><summary>Calibration notes</summary><div id="calibration" class="document"></div></details>
+    </section>
+  </div>
+  <footer id="bind"></footer>
+</main>
+</body>
+</html>
