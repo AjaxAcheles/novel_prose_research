@@ -40,7 +40,13 @@ RESEARCH = {
     "pipeline": "sandbox/pipeline.py",
 }
 LOGS = {source: f"runs/logs/prose-{source}.log" for source in ("harness", "bot")}
-SERVICE_NAMES = ("prose-harness.service", "prose-bot.service")
+SERVICE_NAMES = ("prose-harness.service", "prose-bot.service", "prose-ollama.service", "prose-dashboard.service")
+PHASE3_FIELDS = (
+    "run", "model", "temperature", "strategy", "workers", "judge", "held_out",
+    "live_exit_gate_passed", "completed", "status", "error", "checkpoint",
+)
+ACCEPTANCE_NAME = re.compile(r"PHASE3_ACCEPTANCE\.json")
+ACTIVITY_SKIP = {"judge_audit", "__pycache__", ".pytest_cache"}
 NUMBERS = ("fidelity", "blind_win_rate", "style", "efficiency", "composite", "llm_calls", "local_cpu_seconds")
 COLUMNS = ("timestamp", "experiment", "mode", "split", "scene_id", "gate", *NUMBERS, "decision")
 BRANCH_FIELDS = (
@@ -206,6 +212,63 @@ def command_output(*args):
         return ""
 
 
+def parse_processes(output):
+    """Extract sanitized live research processes with start time and elapsed seconds."""
+    items = []
+    for line in output.splitlines():
+        match = re.match(r"^\s*(\d+)\s+(\d+)\s+([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.*)$", line)
+        if not match:
+            continue
+        pid, etimes, started, cmd = int(match[1]), int(match[2]), match[3], match[4]
+        role = detail = None
+        if "scripts.phase3_gate" in cmd:
+            role = "phase3_gate"
+            workers = re.search(r"--workers\s+(\d+)", cmd)
+            detail = "Bounded NVIDIA trial" + (f" · workers={workers[1]}" if workers else "")
+        elif "harness2" in cmd and "novel_prose" in cmd and "--bench" in cmd:
+            role = "harness2"
+            modes = re.search(r"--modes?\s+([\w,]+)", cmd)
+            detail = "Continuous runner" + (f" · {modes[1]}" if modes else "")
+        elif "codex exec" in cmd:
+            role = "codex"
+            branch = re.search(r"/round-\d{6}/([\w-]+)/sandbox_candidate", cmd)
+            model = re.search(r"--model\s+([\w.-]+)", cmd)
+            parts = []
+            if branch:
+                parts.append(branch[1])
+            elif "reflection" in cmd or "prose-reflection" in cmd:
+                parts.append("reflection")
+            elif "composition" in cmd:
+                parts.append("composition")
+            else:
+                parts.append("judge / proposer")
+            if model:
+                parts.append(model[1])
+            detail = " · ".join(parts)
+        elif "ollama serve" in cmd:
+            role = "ollama"
+            detail = "Local model server"
+        elif "dashboard.server" in cmd:
+            role = "dashboard"
+            detail = "Live web UI"
+        if role:
+            items.append({"pid": pid, "role": role, "started": started,
+                          "elapsed_seconds": etimes, "detail": detail})
+    order = {"phase3_gate": 0, "harness2": 1, "codex": 2, "ollama": 3, "dashboard": 4}
+    deduped = {}
+    for item in sorted(items, key=lambda item: (order.get(item["role"], 9), item["pid"])):
+        # Hide duplicate bwrap/shell wrapper pairs sharing the exact same role and detail.
+        key = (item["role"], item["detail"])
+        if key not in deduped:
+            deduped[key] = item
+    return list(deduped.values())
+
+
+def active_processes():
+    output = command_output("ps", "-eo", "pid,etimes,lstart,args")
+    return parse_processes(output)
+
+
 def services():
     props = ("Id", "LoadState", "ActiveState", "SubState", "MainPID", "ExecMainStartTimestamp",
              "ExecMainStartTimestampMonotonic", "MemoryCurrent", "CPUUsageNSec", "ControlGroup")
@@ -357,7 +420,69 @@ class Collector:
 
     def research(self):
         pending, _ = self._reviews()
-        return {key: public_text(self._text(path) or "", pending) for key, path in RESEARCH.items()}
+        base = {key: public_text(self._text(path) or "", pending) for key, path in RESEARCH.items()}
+        exp = self.experience_summary(include_text=True, pending=pending)
+        base["experience_md"] = exp["markdown"]
+        base["experience_records"] = exp["records"]
+        base["experience_updated"] = exp["updated"]
+        return base
+
+    def experience_summary(self, *, include_text=False, pending=None):
+        md_text, md_mtime = self._read("runs/novel_prose/EXPERIENCE.md", 1_000_000, str)
+        def count_lines(text):
+            return sum(1 for line in text.splitlines() if line.strip())
+        rec_count, rec_mtime = self._read("runs/novel_prose/experience.jsonl", 32_000_000, count_lines)
+        updated = max((t for t in (md_mtime, rec_mtime) if t is not None), default=None)
+        result = {"records": rec_count or 0, "updated": updated}
+        if include_text:
+            result["markdown"] = public_text(md_text or "", pending if pending is not None else self._reviews()[0])
+        return result
+
+    def _phase3(self):
+        best = None
+        for run in self._children("runs/novel_prose", RUN_ID, directories=True):
+            for path in self._children(run, ACCEPTANCE_NAME):
+                data, mtime = self._read(path, 500_000, json.loads)
+                if not isinstance(data, dict) or mtime is None:
+                    continue
+                if best is None or mtime > best[0]:
+                    fields = plain_fields(data, PHASE3_FIELDS)
+                    fields.setdefault("run", run.name)
+                    best = (mtime, fields | {"updated": mtime})
+        return best[1] if best else None
+
+    def _recent_activity(self, run_id, limit=25):
+        if not run_id or not RUN_ID.fullmatch(run_id):
+            return []
+        base = self.root / "runs/novel_prose" / run_id
+        try:
+            if not base.is_dir() or base.is_symlink() or not base.resolve().is_relative_to(self.root):
+                return []
+        except OSError:
+            return []
+        items = []
+        base_parts = len(base.parts)
+        for current, dirs, files in os.walk(base, followlinks=False):
+            cur_path = Path(current)
+            depth = len(cur_path.parts) - base_parts
+            if depth >= 4:
+                dirs[:] = []
+            else:
+                dirs[:] = [d for d in dirs if d not in ACTIVITY_SKIP and not (cur_path / d).is_symlink()]
+            for name in files:
+                if name.endswith((".tmp", ".lock")):
+                    continue
+                fp = cur_path / name
+                try:
+                    info = fp.lstat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                rel = fp.relative_to(base).as_posix()
+                items.append((info.st_mtime, rel))
+        items.sort(key=lambda item: item[0], reverse=True)
+        return [{"path": rel, "mtime": mtime} for mtime, rel in items[:limit]]
 
     def log_lines(self, source, tail=500):
         path = LOGS[source]
@@ -515,8 +640,12 @@ class Collector:
                               "candidates": sorted({row["experiment"] for row in rows})}, self._reviews()[0])
 
     def overview(self, bind):
+        now = time.time()
         states = self._fresh("services", services, ttl=3)
+        procs = self._fresh("processes", active_processes, ttl=2)
         active = states["prose-harness.service"]["state"] == "active"
+        phase3_proc = next((p for p in procs if p["role"] == "phase3_gate"), None)
+        phase3 = self._fresh("phase3", self._phase3, ttl=2)
         lines, mtime = self.log_lines("harness")
         rounds = self._rounds()
         current = rounds[0] if rounds else {}
@@ -537,21 +666,43 @@ class Collector:
         stage, progress = self._stage(current, events, quota)
         if not active:
             quota = None
+        run_id = current.get("run_id")
+        round_num = current.get("round")
+        mode = current.get("mode")
+        live = active
+        if phase3 and (phase3_proc or not active):
+            if phase3_proc:
+                live = True
+                run_id = phase3.get("run") or run_id
+                completed = int(phase3.get("completed") or 0)
+                round_num = completed if phase3.get("status") == "complete" else completed + 1
+                mode = phase3.get("status") or mode
+                active_codex = next((p for p in procs if p["role"] == "codex"), None)
+                stage = "Phase 3 · " + (active_codex["detail"] if active_codex else (phase3.get("status") or "running"))
+                progress = [completed, 2]
+        activity_run = (phase3.get("run") if phase3 and (phase3_proc or not active) else None) or run_id
+        activity = self._fresh(("activity", activity_run), lambda: self._recent_activity(activity_run), ttl=3)
+        exp = self._fresh("experience_summary", self.experience_summary, ttl=3)
         rounds_candidates = [c for rnd in rounds for c in rnd["candidates"]]
         promoted = [rnd for rnd in rounds if rnd["promoted"]]
         rows = self._read("sandbox/EXPERIMENTS.tsv", 32_000_000, parse_experiments)[0] or []
         champion = next((n for rnd in promoted if (n := number(rnd["held_out"].get("composite"))) is not None), None)
         if champion is None:
             champion = next((row["composite"] for row in reversed(rows) if row["decision"] == "champion"), None)
-        return {"services": states, "current": {"run_id": current.get("run_id"), "round": current.get("round"),
-                "mode": current.get("mode"), "stage": stage, "progress": progress, "live": active},
-                "quota": quota, "bind": bind, "kpis": {
-                    "champion": champion, "mini_dev": self._best(rounds_candidates, "mini-dev"),
-                    "full_dev": self._best(rounds_candidates, "full-dev"), "rounds": len(rounds),
-                    "evaluations": len(rows),
-                    "noops": sum(candidate.get("noop") is True for candidate in rounds_candidates),
-                    "promoted": len(promoted), "pending_reviews": self._reviews()[1]["pending_pairs"],
-                }}
+        return clean_payload({
+            "now": now, "services": states, "processes": procs, "phase3": phase3,
+            "activity": {"run_id": activity_run, "files": activity},
+            "experience": exp,
+            "current": {"run_id": run_id, "round": round_num,
+                        "mode": mode, "stage": stage, "progress": progress, "live": live,
+                        "started_elapsed": phase3_proc["elapsed_seconds"] if phase3_proc else None},
+            "quota": quota, "bind": bind, "kpis": {
+                "champion": champion, "mini_dev": self._best(rounds_candidates, "mini-dev"),
+                "full_dev": self._best(rounds_candidates, "full-dev"), "rounds": len(rounds),
+                "evaluations": len(rows),
+                "noops": sum(candidate.get("noop") is True for candidate in rounds_candidates),
+                "promoted": len(promoted), "pending_reviews": self._reviews()[1]["pending_pairs"],
+            }}, self._reviews()[0])
 
     @staticmethod
     def _best(candidates, stage):

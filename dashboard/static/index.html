@@ -11,7 +11,8 @@
 <body>
 <header class="masthead">
   <div class="brand"><span class="mark" aria-hidden="true">¶</span><h1>Prose Research</h1></div>
-  <nav aria-label="Dashboard sections"><a href="#scores">Scores</a><a href="#rounds">Rounds</a><a href="#memory">Memory</a><a href="#logs">Logs</a></nav>
+  <nav aria-label="Dashboard sections"><a href="#activity">Live</a><a href="#scores">Scores</a><a href="#rounds">Rounds</a><a href="#memory">Memory</a><a href="#logs">Logs</a></nav>
+  <span id="clock" class="clock" aria-label="Current local time"></span>
   <span id="connection" role="status">Connecting…</span>
 </header>
 <main>
@@ -20,6 +21,21 @@
     <div id="services" class="services"></div>
   </section>
   <div id="kpis" class="kpis" aria-label="Research totals"></div>
+  <section class="panel" id="activity">
+    <div class="panel-header"><h2>Live activity &amp; active processes</h2><div class="sub" id="activity-meta"></div></div>
+    <div class="live-grid">
+      <div class="live-col">
+        <h3>Active processes</h3>
+        <div id="processes" class="processes"><p class="empty">Checking active processes…</p></div>
+        <h3>Phase 3 gate</h3>
+        <div id="phase3-status" class="phase3-card"><p class="empty">No Phase 3 trial found.</p></div>
+      </div>
+      <div class="live-col">
+        <h3>Recent run artifacts <small id="activity-run"></small></h3>
+        <div class="table-scroll activity-scroll" id="activity-list" tabindex="0" aria-label="Recent run files"><p class="empty">Waiting for activity…</p></div>
+      </div>
+    </div>
+  </section>
   <section class="panel" id="scores">
     <div class="panel-header"><h2>Score progression</h2><div class="sub" id="chart-meta"></div></div>
     <div class="chart" id="chart"></div>
@@ -52,7 +68,8 @@
   <div class="bottom" id="memory">
     <section class="panel">
       <div class="panel-header"><h2>Research memory</h2><button id="jump">Latest entry</button></div>
-      <div id="research-log" class="document research-log"></div>
+      <details open><summary>Persistent Experience (EXPERIENCE.md) <small id="experience-meta"></small></summary><div id="experience-md" class="document research-log"></div></details>
+      <details><summary>Research Log</summary><div id="research-log" class="document research-log"></div></details>
       <details><summary>North Star</summary><div id="north-star" class="document"></div></details>
     </section>
     <section class="panel">

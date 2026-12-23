@@ -15,6 +15,8 @@ let roundData = [];
 let experimentData;
 let researchData;
 let currentQuota;
+let lastOverview;
+let lastOverviewAt = 0;
 let chartSelection;
 let source = "harness";
 let logLines = [];
@@ -73,18 +75,130 @@ function updateQuota() {
     new Date(currentQuota.eta * 1000).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "long"});
 }
 
+function stamp(epoch) {
+  if (!Number.isFinite(epoch)) return unavailable;
+  const d = new Date(epoch * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+    pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+}
+
+function ago(epoch, nowSec) {
+  if (!Number.isFinite(epoch)) return unavailable;
+  const delta = Math.max(0, Math.floor(nowSec - epoch));
+  return elapsed(delta) + " ago";
+}
+
+function tickLive() {
+  const nowSec = Date.now() / 1000;
+  byId("clock").textContent = stamp(nowSec);
+  updateQuota();
+  if (!lastOverview) return;
+  const drift = Math.max(0, Math.floor((Date.now() - lastOverviewAt) / 1000));
+  for (const node of document.querySelectorAll("[data-base-elapsed]")) {
+    node.textContent = "Elapsed " + elapsed(Number(node.dataset.baseElapsed) + drift);
+  }
+  for (const node of document.querySelectorAll("[data-mtime]")) {
+    node.textContent = ago(Number(node.dataset.mtime), nowSec);
+  }
+  const activeRun = lastOverview.current;
+  if (Number.isFinite(activeRun?.started_elapsed)) {
+    const label = activeRun.round ? "Round " + activeRun.round : "";
+    byId("round-status").textContent = [
+      label, activeRun.mode,
+      activeRun.live ? "Running " + elapsed(activeRun.started_elapsed + drift) : "Harness " + lastOverview.services["prose-harness.service"].state
+    ].filter(Boolean).join(" · ");
+  }
+}
+
+function renderProcesses(procs, phase3, activity, experience, nowSec) {
+  const pBox = byId("processes");
+  if (!procs || !procs.length) {
+    pBox.replaceChildren(element("p", "No active research processes detected.", "empty"));
+  } else {
+    pBox.replaceChildren(...procs.map((proc) => {
+      const card = element("article", null, "proc");
+      const head = element("header");
+      head.append(element("strong", proc.role), element("span", "PID " + proc.pid, "pill active"));
+      const timeRow = element("small");
+      const elSpan = element("strong", "Elapsed " + elapsed(proc.elapsed_seconds), "elapsed");
+      elSpan.dataset.baseElapsed = proc.elapsed_seconds;
+      timeRow.append(elSpan, document.createTextNode(" · Started " + proc.started));
+      card.append(head, element("p", proc.detail || unavailable, "proc-detail"), timeRow);
+      return card;
+    }));
+  }
+
+  const p3Box = byId("phase3-status");
+  if (!phase3) {
+    p3Box.replaceChildren(element("p", "No Phase 3 trial found.", "empty"));
+  } else {
+    const head = element("header");
+    const statusClass = phase3.live_exit_gate_passed ? "promoted" :
+      (phase3.status === "blocked" ? "failed" : "active");
+    head.append(element("strong", phase3.run || "Phase 3"), element("span", phase3.status || unavailable, "pill " + statusClass));
+    const lines = [
+      ["Rounds completed", integer(phase3.completed) + " / 2"],
+      ["Live exit gate", phase3.live_exit_gate_passed ? "PASSED" : "pending"],
+      ["Writer", (phase3.model || unavailable) + (Number.isFinite(phase3.temperature) ? " · temp " + phase3.temperature : "")],
+      ["Strategy / workers", (phase3.strategy || unavailable) + " · workers=" + integer(phase3.workers)],
+      ["Judge / held-out", (phase3.judge || unavailable) + " · held-out " + (phase3.held_out || unavailable)],
+    ];
+    if (phase3.error) lines.push(["Error", phase3.error]);
+    const dl = element("dl", null, "kv");
+    for (const [k, v] of lines) dl.append(element("dt", k), element("dd", v));
+    const upd = element("small", "Updated " + stamp(phase3.updated) + " · ");
+    const updAgo = element("span", ago(phase3.updated, nowSec));
+    updAgo.dataset.mtime = phase3.updated;
+    upd.append(updAgo);
+    p3Box.replaceChildren(head, dl, upd);
+  }
+
+  byId("activity-run").textContent = activity?.run_id ? "· " + activity.run_id : "";
+  const files = activity?.files || [];
+  const aBox = byId("activity-list");
+  if (!files.length) {
+    aBox.replaceChildren(element("p", "No recent files recorded for this run.", "empty"));
+  } else {
+    const table = element("table", null, "activity-table");
+    const headRow = table.createTHead().insertRow();
+    headRow.append(element("th", "Timestamp"), element("th", "Age"), element("th", "File"));
+    const body = table.createTBody();
+    for (const item of files) {
+      const tr = body.insertRow();
+      tr.append(element("td", stamp(item.mtime), "mono"));
+      const ageCell = element("td", ago(item.mtime, nowSec), "mono muted");
+      ageCell.dataset.mtime = item.mtime;
+      tr.append(ageCell, element("td", item.path, "mono left"));
+    }
+    aBox.replaceChildren(table);
+  }
+
+  const expMeta = experience?.records
+    ? experience.records + " records" + (experience.updated ? " · updated " + stamp(experience.updated) : "")
+    : "No records";
+  byId("experience-meta").textContent = expMeta;
+  byId("activity-meta").textContent = "Snapshot " + stamp(nowSec) + " · refreshes every 3s";
+}
+
 function renderOverview(data) {
-  const {current, services, kpis, quota, bind} = data;
+  lastOverview = data;
+  lastOverviewAt = Date.now();
+  const nowSec = Number.isFinite(data.now) ? data.now : Date.now() / 1000;
+  const {current, services, kpis, quota, bind, processes, phase3, activity, experience} = data;
   byId("run").textContent = current.run_id || "Research status";
   byId("stage").textContent = (current.live ? "" : "Last known · ") + current.stage +
     (current.progress ? " (" + current.progress.join("/") + ")" : "");
   byId("round-status").textContent = [
     current.round ? "Round " + current.round : "",
     current.mode,
-    current.live ? "" : "Harness " + services["prose-harness.service"].state
+    current.live
+      ? (Number.isFinite(current.started_elapsed) ? "Running " + elapsed(current.started_elapsed) : "Live")
+      : "Harness " + services["prose-harness.service"].state
   ].filter(Boolean).join(" · ");
   currentQuota = quota;
   updateQuota();
+  renderProcesses(processes, phase3, activity, experience, nowSec);
   byId("connection").textContent = "Connected";
   byId("connection").className = "live";
   byId("services").replaceChildren(...Object.entries(services).map(([name, service]) => {
@@ -433,6 +547,9 @@ function markdownView(text) {
 
 function renderResearch(data) {
   researchData = data;
+  byId("experience-md").replaceChildren(markdownView(data.experience_md || "No persistent experience recorded yet."));
+  byId("experience-meta").textContent = (data.experience_records || 0) + " records" +
+    (Number.isFinite(data.experience_updated) ? " · updated " + stamp(data.experience_updated) : "");
   byId("research-log").replaceChildren(markdownView(data.research_log || "No research log available."));
   byId("north-star").replaceChildren(markdownView(data.north_star || "North Star unavailable."));
   if (!byId("champion").hidden) renderChampion();
@@ -576,4 +693,4 @@ refreshDetails();
 startLogs();
 setInterval(overview, 3000);
 setInterval(refreshDetails, 10000);
-setInterval(updateQuota, 1000);
+setInterval(tickLive, 1000);

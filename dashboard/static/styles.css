@@ -26,7 +26,8 @@ small, .sub, .label, footer { color: var(--muted); }
 nav { display: flex; gap: 1rem; order: 3; width: 100%; }
 nav a { color: var(--muted); text-decoration: none; }
 nav a:hover { color: var(--accent); }
-#connection { margin-left: auto; color: var(--muted); font-size: .75rem; }
+.clock { margin-left: auto; color: var(--muted); font: .76rem var(--mono); }
+#connection { color: var(--muted); font-size: .75rem; }
 #connection.live { color: var(--green); }
 main { max-width: 1400px; padding: 1rem clamp(.8rem, 4vw, 3rem); margin: auto; display: grid; gap: 1rem; }
 .overview, .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
@@ -114,7 +115,24 @@ footer { font-size: .75rem; overflow-wrap: anywhere; }
   .services, .gates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+.live-grid { display: grid; gap: .9rem; }
+.live-col { display: grid; gap: .5rem; align-content: start; min-width: 0; }
+.live-col h3 { font-size: .88rem; color: var(--muted); margin-top: .2rem; }
+.processes { display: grid; gap: .45rem; }
+.proc, .phase3-card { background: var(--deep); border: 1px solid var(--border); border-radius: 7px; padding: .55rem .65rem; min-width: 0; }
+.proc header, .phase3-card header { display: flex; justify-content: space-between; align-items: center; gap: .4rem; font-size: .82rem; }
+.proc-detail { color: var(--text); font-size: .82rem; margin: .25rem 0; overflow-wrap: anywhere; }
+.proc .elapsed { color: var(--accent); font-family: var(--mono); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: .2rem .75rem; margin: .45rem 0; font-size: .79rem; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.activity-scroll { max-height: 24rem; }
+.activity-table td { text-align: left; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+.left { text-align: left; }
 @media (min-width: 960px) {
+  .live-grid { grid-template-columns: 1fr 1.25fr; }
   .overview { grid-template-columns: 1fr 1.15fr; align-items: center; }
   .kpis { grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .gates { grid-template-columns: repeat(3, minmax(0, 1fr)); }

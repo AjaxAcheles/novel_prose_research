@@ -10,7 +10,7 @@ import time
 import pytest
 
 from dashboard.collector import (
-    COLUMNS, Collector, feedback_votes, parse_experiments, quota_wait, redact,
+    COLUMNS, Collector, feedback_votes, parse_experiments, parse_processes, quota_wait, redact,
 )
 from dashboard.network import LOOPBACK, select_hosts, zerotier_addresses
 from dashboard.server import DashboardServer, json_bytes, log_delta
@@ -271,3 +271,40 @@ def test_concurrent_reads_tolerate_replacement(workspace):
         checks = list(pool.map(lambda _: collector.diff(RUN, ROUND, BRANCH), range(30)))
         writer.result()
     assert all(item is None or item.endswith(("+new\n", "+replacement\n")) for item in checks)
+
+
+def test_parse_processes_extracts_sanitized_roles_and_elapsed():
+    sample = (
+        "128298 730 Wed Dec 23 18:24:00 2026 harness2/.venv/bin/python -m scripts.phase3_gate --workers 1 --launch\n"
+        "129387 600 Wed Dec 23 18:26:00 2026 /opt/codex exec --model gpt-6.2-sol /work/round-000001/cycle-0001-proposal-01/sandbox_candidate\n"
+        "31479 54000 Wed Dec 23 03:27:00 2026 /usr/local/bin/ollama serve\n"
+        "99999 10 Wed Dec 23 18:35:00 2026 /usr/bin/bash -c echo SECRET_TOKEN\n"
+    )
+    items = parse_processes(sample)
+    assert [i["role"] for i in items] == ["phase3_gate", "codex", "ollama"]
+    assert items[0]["elapsed_seconds"] == 730 and "workers=1" in items[0]["detail"]
+    assert "cycle-0001-proposal-01" in items[1]["detail"] and "gpt-6.2-sol" in items[1]["detail"]
+    assert "SECRET_TOKEN" not in json.dumps(items)
+
+
+def test_phase3_activity_and_experience_summary(tmp_path):
+    write(tmp_path, "runs/novel_prose/cx-p3test/PHASE3_ACCEPTANCE.json", json.dumps({
+        "run": "cx-p3test", "model": "nvidia/test", "temperature": 0.9, "status": "parallel",
+        "completed": 0, "workers": 1, "live_exit_gate_passed": False,
+    }))
+    write(tmp_path, "runs/novel_prose/cx-p3test/round-000001/snapshot.json", "{}")
+    write(tmp_path, "runs/novel_prose/cx-p3test/round-000001/judge_audit/secret.json", "{}")
+    write(tmp_path, "runs/novel_prose/experience.jsonl", '{"id":"1"}\n{"id":"2"}\n\n')
+    write(tmp_path, "runs/novel_prose/EXPERIENCE.md", "# Experience\n\nLesson one.\n")
+    (tmp_path / "runs/novel_prose/cx-p3test/link.json").symlink_to("/etc/hostname")
+    collector = Collector(tmp_path)
+    p3 = collector._phase3()
+    assert p3["run"] == "cx-p3test" and p3["temperature"] == 0.9 and p3["status"] == "parallel"
+    activity = collector._recent_activity("cx-p3test")
+    paths = [item["path"] for item in activity]
+    assert "PHASE3_ACCEPTANCE.json" in paths
+    assert "round-000001/snapshot.json" in paths
+    assert not any("judge_audit" in p or "link.json" in p for p in paths)
+    res = collector.research()
+    assert res["experience_records"] == 2
+    assert "Lesson one." in res["experience_md"]
