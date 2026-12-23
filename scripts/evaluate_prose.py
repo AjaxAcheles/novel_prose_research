@@ -246,7 +246,7 @@ def add_gold(scene, result, verdict, judge, *, label, seed, calibration=""):
 
 
 def evaluate(scene, result, champion, judge, *, label, seed, calibration="", include_gold=True,
-             reference_profile="expanded") -> dict:
+             reference_profile="expanded", always_swap=False) -> dict:
     errors = constraints(scene, result)
     if errors:
         return {"rubric": RUBRIC_VERSION, "gate": "constraints", "errors": errors, "composite": None}
@@ -265,7 +265,7 @@ def evaluate(scene, result, champion, judge, *, label, seed, calibration="", inc
                 "baseline_issues": inherited, "composite": None}
     style = style_score(text, scene["metadata"], draft=scene["ai_draft"], profile=reference_profile)
     rng = random.Random(seed)
-    draft = pairwise(scene, text, scene["ai_draft"], judge, f"{label}-draft", rng=rng, calibration=calibration)
+    draft = pairwise(scene, text, scene["ai_draft"], judge, f"{label}-draft", rng=rng, calibration=calibration, always_swap=always_swap)
     against_champion = draft if champion == scene["ai_draft"] else pairwise(
         scene, text, champion, judge, f"{label}-champion", rng=rng, calibration=calibration)
     comparisons = {"draft": draft, "champion": against_champion}

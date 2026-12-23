@@ -35,7 +35,7 @@ class CodeEvolutionTests(TestCase):
             self.assertEqual(run.call_count, 6)
             judge.assert_not_called()
             evaluate.assert_not_called()
-            self.assertEqual([r["judge"]["gate"] for r in rows], ["noop"] * 6)
+            self.assertEqual([r["judge"]["gate"] for r in rows], ["skipped"] * 4 + ["constraints"] * 2)
             self.assertTrue(evolution.metrics(rows)["noop"])
             self.assertEqual(len(list(Path(tmp).glob("algorithmic-1/evaluations/dev/*.json"))), 6)
 
@@ -272,7 +272,7 @@ class CodeEvolutionTests(TestCase):
 
         def evaluate_stub(_adapter, root, key, candidate, spec, tasks, snapshot, champion, *, gold, timeout,
                           screen_noop=False):
-            self.assertEqual(screen_noop, not gold)
+            self.assertEqual(screen_noop, not gold and key != "checkpoint-baseline")
             visited.append((key, len(tasks), tasks[0].split("/")[0], gold))
             return [make_row(task, key, ratio=0 if key.endswith("02") else .07,
                              score=.92 if key.endswith("05") else .75) for task in tasks]
@@ -280,15 +280,35 @@ class CodeEvolutionTests(TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             adapter.spec.runs_root = root / "research"
+            from scripts import prose_experience
+            citation = {"id": "a"*20, "family": "hybrid", "observation": {"gate": "failed"}}
+            lesson = prose_experience._lesson("Structured writer requests contain many passages",
+                "Validate the 16 unique target-ID limit before dispatch.", [citation["id"]], "hurt",
+                component="writer transport")
+            other = prose_experience._lesson("A scene needs a different approach",
+                "Probe the whole scene.", ["b"*20], "helped", component="craft")
+            prose_experience._store_record(adapter.spec.runs_root,
+                prose_experience._record(root / "prior-round",
+                    [citation, dict(citation, id="b"*20, family="full-scene")], [lesson, other], kind="fixture"))
             live = root / "live"
             live.mkdir()
             (live / "RESEARCH_LOG.md").write_text("# Research\n")
             (live / "pipeline.py").write_text("# prior\n")
             (live / "EXPERIMENTS.tsv").write_text("history\n")
-            def proposal(round_root, key, family, seed, *context):
-                self.assertIn("Identity editor", (seed / "pipeline.py").read_text())
-                self.assertEqual({p.name for p in seed.iterdir()}, {"pipeline.py", "__init__.py"})
+            def proposal(round_root, key, family, seed, *context, **kwargs):
+                self.assertIn("Phase 1 source-bound reconstruction", (seed / "pipeline.py").read_text())
+                self.assertTrue((seed / "craft.py").is_file())
+                self.assertTrue((seed / "mechanics.py").is_file())
+                self.assertIn(kwargs["dimension"], ("INV", "DOM"))
                 self.assertIn(evolution.FRESH_NARRATIVE_EXPERIMENTS.get(family, evolution.CRAFT_TASKS[family]), context[-1])
+                self.assertIn("16 unique", json.dumps(context[1]))
+                self.assertNotIn("source", context[1][0])
+                self.assertNotIn("CONTROL_SENTINEL", json.dumps(context[1]))
+                self.assertNotIn("test/secret", json.dumps(context[1]))
+                snapshot = json.loads((round_root / "snapshot.json").read_text())
+                self.assertEqual(context[1], snapshot["experience_by_family"][family])
+                if family in ("hybrid", "full-scene"):
+                    self.assertEqual(context[1][0]["cue"], (lesson if family == "hybrid" else other)["cue"])
                 location = round_root / key / "sandbox_candidate"
                 location.mkdir(parents=True)
                 (location / "pipeline.py").write_text(f"# candidate: {family}\n")
@@ -304,11 +324,16 @@ class CodeEvolutionTests(TestCase):
                 patch.object(evolution, "propose", side_effect=proposal),
                 patch.object(evolution, "evaluate_tasks", side_effect=evaluate_stub),
                 patch("scripts.prose_calibration.promotion_allowed", return_value=True),
+                patch("scripts.prose_experience.prepare_reflection", return_value={"id":"test-reflection","status":"complete"}),
+                patch.object(evolution, "compose_once", return_value=None) as compose,
             ):
-                state = evolution.run_round(adapter, args, dev, heldout, root / "round", {}, "parallel",
+                state = evolution.run_round(adapter, args, dev, heldout, root / "round",
+                                            {"feedback":[{"development_example":{"after":"CONTROL_SENTINEL"},
+                                                          "diagnostics":[{"scene":"test/secret"}]}]}, "parallel",
                                             log_rows=log, queue_review=queue)
             keys = [f"cycle-0001-proposal-{i:02d}" for i in range(1,6)]
-            self.assertEqual(visited, [(key, 6, "dev", False) for key in keys] +
+            compose.assert_called_once()
+            self.assertEqual(visited, [("checkpoint-baseline", 6, "dev", False)] + [(key, 6, "dev", False) for key in keys] +
                 [(keys[4], 20, "dev", True), (keys[0], 20, "dev", True), (keys[4], 8, "test", True)])
             self.assertEqual(state["champion"]["spec"]["family"], "full-scene")
             self.assertEqual((live / "pipeline.py").read_text(), "# candidate: full-scene\n")
@@ -341,3 +366,28 @@ class CodeEvolutionTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "Frozen scenes or task selection changed"):
                     run_prose.run_research(adapter, args, ["parallel", "sequential"], ["dev/one"])
             self.assertEqual([call.args[6] for call in run.call_args_list], ["parallel", "sequential"])
+
+
+class WriterReliabilityTests(TestCase):
+    def test_structured_limit_and_diagnostic(self):
+        from scripts.local_rewriter import validate_request
+        prompt = " ".join(f"[P{i}]text[/P{i}]" for i in range(1, 17))
+        self.assertEqual(len(validate_request(prompt, response_format="structured")[2]), 16)
+        with self.assertRaisesRegex(ValueError, "maximum 16"):
+            validate_request(prompt + " [P17]text[/P17]", response_format="structured")
+        rows = [{"task": "dev/example", "judge": {"gate": "constraints", "errors": ["Expected 5 words"]},
+                 "result": {"runtime_error": "Local Ollama HTTP 503"}}]
+        self.assertEqual(evolution.failures(rows)[0]["detail"], "Local Ollama HTTP 503")
+
+    def test_http_status_and_timeout_are_preserved_without_response_body(self):
+        from urllib.error import HTTPError, URLError
+        from scripts.local_rewriter import _request, WriterRequestError
+        for error, expected in [(HTTPError("http://localhost", 503, "private body", {}, None), "http_error"),
+                                (URLError(TimeoutError()), "timeout"),
+                                (URLError(ConnectionRefusedError(111, "private text")), "connection_error")]:
+            with patch("scripts.local_rewriter.build_opener") as opener:
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(WriterRequestError) as caught:
+                    _request("/api/chat", {}, timeout=1)
+                self.assertEqual(caught.exception.kind, expected)
+                self.assertNotIn("private", str(caught.exception))

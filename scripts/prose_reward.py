@@ -64,6 +64,10 @@ def _current_cohort(rows):
         gate = verdict["gate"]
         comparison = verdict.get("comparisons", {}).get("draft", {})
         win = False
+        if gate in ("skipped", "unjudged"):
+            incomplete += 1
+            outcomes[gate] += 1
+            continue
         if gate == "passed" and verdict.get("abstained"):
             value, outcome = 0., "abstention"
         elif gate == "passed" and comparison.get("delta") is not None:

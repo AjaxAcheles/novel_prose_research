@@ -12,7 +12,7 @@ from scripts import reconstruction_pilot as pilot
 class TestSchedule(TestCase):
     def test_opening_round_explores_each_original_branch(self):
         self.assertEqual([slot['family'] for slot in schedule.reserve({}, 5)],
-                         ['algorithmic', 'classifier', 'local-model', 'hybrid', 'full-scene'])
+                         ['local-model', 'hybrid', 'hybrid', 'hybrid', 'full-scene'])
 
     def test_initial_schedule_and_resume(self):
         state = {}
@@ -35,16 +35,17 @@ class TestSchedule(TestCase):
             slots = schedule.reserve(state, 20)
             trials = []
             for slot in slots:
-                delta = .5 if slot["approach"] == "standalone" else 0
+                delta = .5 if slot["approach"] == "routing" else 0
                 rows = [{"task": f"dev/{book}__01", "judge": {"gate": "passed", "quality_delta": delta,
                          "comparisons": {"draft": {"material_win": bool(delta)}}},
                          "result":{"llm_calls": 0}} for book in ("a","b")]
+                rows.append({"task": "dev/control__01", "quality_tier": "strong", "judge": {"gate": "passed", "quality_delta": 0}, "result": {"llm_calls": 0}})
                 trials.append({"stage": "mini-dev", "rows":rows,"metrics":{"diversity_passed":True}})
             schedule.record(state, slots, trials, verified=verified)
             counts=state["research_schedule"]["counts"]
             self.assertEqual(sum(counts.values()),20)
             self.assertGreaterEqual(min(counts.values()),1)
-            self.assertEqual(counts["standalone"],7 if verified else 5)
+            self.assertEqual(counts["routing"],5 if verified else 3)
 
     def test_pilot_is_private_and_all_arms_compile(self):
         with TemporaryDirectory() as folder:

@@ -48,6 +48,12 @@ def retain(state, trial, namespace, tree_files, *, scene=None):
     spec = trial["spec"]
     if not spec.get("specialist") or not trial.get("candidate") or not trial["metrics"]["diversity_passed"]:
         return
+    if spec.get("support_role") and not (trial["metrics"].get("support_pairs", 0)
+                                          and trial["metrics"].get("support_paired_delta", 0) > 0):
+        return
+    if trial["metrics"].get("incomplete") or any(
+            r["judge"]["gate"] in ("skipped", "unjudged") for r in trial["rows"]):
+        return
     wins, failures = [], []
     for row in trial["rows"]:
         if not row["task"].startswith("dev/"):

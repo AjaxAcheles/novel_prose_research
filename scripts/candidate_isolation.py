@@ -20,7 +20,7 @@ from harness2.core.proposer import ProposerError
 from harness2.native_cli import cli_errors, json_records, with_quota_retry
 
 from scripts.prose_common import ROOT, read_json, write_json
-from scripts.local_rewriter import WriterTransportError
+from scripts.local_rewriter import WriterTransportError, validate_temperature
 
 MAX_FRAME = 512_000
 MAX_LOCAL_SECONDS = 60
@@ -87,11 +87,13 @@ def probe_isolation():
         raise RuntimeError("Bubblewrap namespace creation failed. Novel-prose evolution requires isolation.")
 
 
-def _codex_options(model, *, edit):
+def _codex_options(model, *, edit, composition=False):
     access = "write" if edit else "read"
     fs = (f'{{":root"="deny",":minimal"="read","/work/sandbox_candidate"="{access}",'
           '"/reference_pool"="read","/packages"="read","/opt/codex-bin"="read",'
           '"/tmp"="write","/auth"="deny"}')
+    if composition:
+        fs = fs[:-1] + ',"/work/research_evidence"="read"}'
     args = ["--ignore-user-config", "--skip-git-repo-check", "--ephemeral", "--json",
             "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
             "-c", 'approval_policy="never"', "-c", 'model_reasoning_effort="medium"',
@@ -103,7 +105,7 @@ def _codex_options(model, *, edit):
     return args
 
 
-def codex_isolated(model, prompt, *, candidate, sources, audit, edit, timeout=900):
+def codex_isolated(model, prompt, *, candidate, sources, audit, edit, timeout=900, retry_quota=True, research_evidence=None):
     """The provider sees the supplied prompt. Its tools get only the explicit mounts."""
     channel, _, model_id = model.partition("/")
     executable = shutil.which("codex")
@@ -118,6 +120,8 @@ def codex_isolated(model, prompt, *, candidate, sources, audit, edit, timeout=90
         if edit:
             _packages(command)
         _mount_reference_pool(command, sources)
+        if research_evidence is not None:
+            command += ["--ro-bind", str(Path(research_evidence).resolve()), "/work/research_evidence"]
         for name in ("ssl/certs", "resolv.conf", "hosts", "nsswitch.conf"):
             entry = Path("/etc") / name
             if entry.exists():
@@ -127,13 +131,13 @@ def codex_isolated(model, prompt, *, candidate, sources, audit, edit, timeout=90
                     "--setenv", "PYTHONPATH", "/packages",
                     "--" + ("bind" if edit else "ro-bind"), str(candidate.resolve()),
                     "/work/sandbox_candidate", "--chdir", "/work/sandbox_candidate",
-                    f"/opt/codex-bin/{binary.name}", "exec", *_codex_options(model_id, edit=edit), "-"]
+                    f"/opt/codex-bin/{binary.name}", "exec", *_codex_options(model_id, edit=edit, composition=research_evidence is not None), "-"]
         def run():
             try:
                 return subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=timeout)
             except subprocess.TimeoutExpired as exc:
                 raise ProposerError(f"Isolated Codex timed out after {timeout:g}s") from exc
-        result = with_quota_retry(run, cli="codex")
+        result = with_quota_retry(run, cli="codex") if retry_quota and not os.environ.get("PROSE_BOUNDED_GATE") else run()
     records = list(json_records(result.stdout or ""))
     answer = [redact(r["item"]["text"]) for r in records if r.get("type") == "item.completed"
               and r.get("item", {}).get("type") == "agent_message"]
@@ -437,6 +441,8 @@ def execute_candidate(candidate, scene_input, *, budget, complete, require_edits
                                                                 for k in ("prompt", "system")):
                         raise ValueError("Invalid candidate protocol message")
                     options = {}
+                    if "temperature" in message:
+                        options["temperature"] = validate_temperature(message["temperature"])
                     if "response_format" in message:
                         if message["response_format"] not in ("plain", "tagged", "structured"):
                             raise ValueError("Invalid candidate response format")
@@ -446,6 +452,13 @@ def execute_candidate(candidate, scene_input, *, budget, complete, require_edits
                         if type(count) is not int or not 1 <= count <= 10_000:
                             raise ValueError("Invalid candidate target word count")
                         options["target_words"] = count
+                    if "source_span" in message:
+                        span = message["source_span"]
+                        if (not isinstance(span, list) or len(span) != 2
+                                or any(type(n) is not int for n in span)
+                                or not 0 <= span[0] < span[1] <= len(scene_input["ai_draft"])):
+                            raise ValueError("Invalid source-bound writer request")
+                        options["source_span"] = span
                     if calls >= budget:
                         exceeded = True
                         raise ValueError("Candidate exceeded its branch model call budget")

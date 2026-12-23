@@ -9,7 +9,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from scripts.build_benchmark import compare_draft
-from scripts.local_rewriter import DEFAULT_MODEL, check_model, complete, model_names
+from scripts.local_rewriter import DEFAULT_MODEL, check_model, complete as local_complete, model_names
+from scripts import writer_providers
 from scripts.prose_common import DATA, ROOT, RUNS, read_json, words, write_json, ask_json
 
 VERSION = "challenge-v1"
@@ -20,6 +21,19 @@ TIERS = {"dev": (10, 6, 4), "test": (4, 2, 2)}
 TIERS_ORDER = ("poor", "mediocre", "strong")
 HELDOUT_MODEL = "ollama/gemma4:26b-a4b-it-qat"
 GENERATOR_POOL = ",".join("ollama/" + name for name in model_names(DEFAULT_MODEL)[1:] + model_names(DEFAULT_MODEL)[:1])
+
+
+def complete(model, prompt, **options):
+    """Benchmark draft generation may use explicitly permitted free writer routes."""
+    if model.startswith("ollama/"):
+        return local_complete(model, prompt, **options)
+    target_words = max(20, min(2500, int(options.get("num_predict", 2400) / 2)))
+    answer = writer_providers.complete(model, prompt, purpose="benchmark-draft",
+                                       target_words=target_words, **options)
+    for marker in options.get("stop", ()):
+        if answer.rstrip().endswith(marker):
+            answer = answer.rstrip()[:-len(marker)].rstrip()
+    return answer
 
 
 def _require_provisional(destination):
@@ -123,8 +137,13 @@ def _scaffold_draft(model, scene, seed, destination, task, revision, attempt, ti
 def generate(adapter, destination, *, pool=GENERATOR_POOL, heldout_model=HELDOUT_MODEL, split="dev", limit=None, retry_mismatched=False, only=None, targets=None):
     """Save provisional records individually, allowing interruption and restart."""
     _require_provisional(destination)
-    models = model_names(pool)
-    check_model(pool if split == "dev" else heldout_model)
+    if pool.startswith(("nvidia/", "cline/")) and "," not in pool:
+        models = [pool]
+    else:
+        models = ["ollama/" + name for name in model_names(pool)]
+    selected_pool = pool if split == "dev" else heldout_model
+    if selected_pool.startswith("ollama/"):
+        check_model(selected_pool)
     count = 0
     for i, (task, requested) in enumerate(schedule(adapter, split)):
         if only is not None and task not in only:
@@ -151,7 +170,7 @@ def generate(adapter, destination, *, pool=GENERATOR_POOL, heldout_model=HELDOUT
             generation_seed = None
             audit = scene["anti_memorization"]["final"]
         else:
-            model = "ollama/" + models[(i + revision) % len(models)] if split == "dev" else heldout_model
+            model = models[(i + revision) % len(models)] if split == "dev" else heldout_model
             target = min(1250, max(650, len(words(scene["ai_draft"]))))
             request = ("Write the missing fiction scene using the ordered beats. Keep all events and dialogue intent. "
                        "Copy names, locations, relationships, and facts exactly. Never introduce a new setting or event. "
@@ -172,7 +191,7 @@ def generate(adapter, destination, *, pool=GENERATOR_POOL, heldout_model=HELDOUT
                     if targets is not None and requested in ("mediocre", "strong"):
                         model = heldout_model
                     elif split == "dev":
-                        model = "ollama/" + models[(i + revision + attempt - 1 + prior_failures) % len(models)]
+                        model = models[(i + revision + attempt - 1 + prior_failures) % len(models)]
                     generation_seed = 1000 + i * 10 + attempt + revision * 10000 + prior_failures * 100
                     print(f"{task}: generating {model}, attempt {attempt}", flush=True)
                     if targets is not None and requested in ("mediocre", "strong"):

@@ -20,12 +20,17 @@ def send(value):
 class ModelBridge:
     calls = 0
 
-    def complete(self, prompt, *, system="", response_format=None, target_words=None):
+    def complete(self, prompt, *, system="", response_format=None, target_words=None, source_span=None,
+                 temperature=None):
         request = {"op": "model", "prompt": prompt, "system": system}
+        if temperature is not None:
+            request["temperature"] = temperature
         if response_format is not None:
             request["response_format"] = response_format
         if target_words is not None:
             request["target_words"] = target_words
+        if source_span is not None:
+            request["source_span"] = list(source_span)
         send(request)
         reply = json.loads(read_stream.readline())
         self.calls = reply["calls"]

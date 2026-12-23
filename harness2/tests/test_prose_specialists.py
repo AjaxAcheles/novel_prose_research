@@ -179,7 +179,7 @@ class SpecialistTests(unittest.TestCase):
                                             [f"dev/{i}" for i in range(6)], {"calibration": ""},
                                             None, gold=False, timeout=2, screen_noop=True)
             judge.assert_not_called()
-            self.assertEqual({r["judge"]["gate"] for r in rows}, {"noop"})
+            self.assertEqual({r["judge"]["gate"] for r in rows}, {"skipped"})
             rows[-1]["quality_tier"] = "strong"
             metrics = evolution.metrics(rows)
             self.assertTrue(metrics["noop"])

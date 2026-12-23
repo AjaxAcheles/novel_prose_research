@@ -42,13 +42,14 @@ class NovelProseAdapter:
         if substrate != "cx":
             raise config.ConfigError("novel_prose requires --substrate cx")
         root = workspace()
-        from scripts.local_rewriter import DEFAULT_MODEL, model_names
+        from scripts.local_rewriter import DEFAULT_MODEL
+        from scripts.writer_providers import model_names
 
         self.executor_model = config.env("NOVEL_PROSE_EXECUTOR_MODEL", DEFAULT_MODEL)
         try:
             model_names(self.executor_model)
         except ValueError as exc:
-            raise config.ConfigError("NOVEL_PROSE_EXECUTOR_MODEL must list comma-separated ollama/<local-model> entries") from exc
+            raise config.ConfigError("NOVEL_PROSE_EXECUTOR_MODEL requires a local Ollama pool or a qualified external route") from exc
         self.judge_model = config.env("NOVEL_PROSE_JUDGE_MODEL", "codex_cli/gpt-6.2-sol")
         self.proposer_model = config.env("NOVEL_PROSE_PROPOSER_MODEL", "codex_cli/gpt-6.2-sol")
         for role, model in (("JUDGE", self.judge_model), ("PROPOSER", self.proposer_model)):
@@ -91,7 +92,7 @@ class NovelProseAdapter:
     def preflight(self):
         if shutil.which("codex") is None:
             raise config.ConfigError("Official Codex CLI missing from PATH")
-        from scripts.local_rewriter import model_digests
+        from scripts.writer_providers import model_digests
 
         self.writer_digests = model_digests(self.executor_model)
         missing = [task for task in self.catalog() if not (self.data / (task + ".json")).is_file()]

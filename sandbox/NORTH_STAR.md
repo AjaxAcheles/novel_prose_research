@@ -12,8 +12,8 @@ and hybrids. The target laptop has 32 GB RAM and effectively no GPU memory. Abla
 optional metadata and surrounding context to learn what helps and what constrains
 the prose unnecessarily.
 
-- A scene has a hard budget of two local Ollama writer calls. Prefer zero or one when literary quality is comparable. Track costs separately.
-- Start with five standalone zero-writer proposals per 20, with three each for routing,
+- A scene has a hard budget of two writer calls. Use verified free NVIDIA or Cline routes for writing experiments and benchmark draft generation where available. These API providers are approved for prose generation and revision only, with retention and training permitted by the user. Keep literary judging on the independent Codex subscription. Paid routes and fallbacks are prohibited. Prefer zero or one when literary quality is comparable. Track costs separately.
+- Reserve five opportunities per 20 for passage selection, fidelity checking, alternative ranking, partial recovery and a pretrained CPU editor. Keep three each for routing,
   full scenes, dramatic plans, voice conditioning and alternative selection. Adapt on comparable development evidence.
 - The judge must match at least 9 of 12 human decisions in each of two independent batches before automatic promotion.
 - Local pipeline CPU time must be under 60 seconds per scene. Model latency is
@@ -47,7 +47,7 @@ quoted gain on any of the first four can qualify even on an overall preference t
 Minor costs in rhythm or momentum may be justified by substantial primary gains. Preserve story, character agency and voice. Grammar fixes alone cannot qualify a literary win.
 A single qualifying win on a weak dev scene can preserve an editor as a provisional
 specialist for combination and component-removal tests. Whole-pipeline promotion still
-requires full dev and held-out evaluation. There is no minimum amount of text to change.
+requires full dev and held-out evaluation. At mini-dev, require at least 3% change in a valid weak scene for standalone proposals. Stage judging when exactly one weak scene qualifies. Paired support evaluations are exempt. Skipped rows remain unjudged.
 
 Name the defect and the comparison. Test for that defect on a clean reference-pool
 passage and a version degraded in the target dimension. Record what the actual

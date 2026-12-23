@@ -1,0 +1,258 @@
+"""Host-side writer selection and authorization. External text requires route-specific evidence."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.error import URLError
+from urllib.request import Request, ProxyHandler, HTTPRedirectHandler, build_opener
+
+from scripts import local_rewriter
+from scripts.prose_common import read_json, write_json
+
+
+LIGHTNING = "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b"
+FREE_PAGE = "https://build.nvidia.com/" + LIGHTNING.split("/", 1)[1]
+
+
+class ChargeReported(Exception):
+    """Fatal across all cells, including streamed responses."""
+
+
+def check_cost(data):
+    for section in (data, data.get("usage") or {}, data.get("billing") or {}):
+        for key in ("cost", "total_cost", "cost_usd", "total_cost_usd"):
+            value = section.get(key)
+            if value is not None:
+                from decimal import Decimal, InvalidOperation
+                try:
+                    if Decimal(str(value)) == 0:
+                        continue
+                except InvalidOperation:
+                    pass
+                raise ChargeReported("Provider reported nonzero or invalid cost. Stop all dispatch.")
+
+
+def verify_lightning():
+    with build_opener(ProxyHandler({}), NoRedirect()).open(FREE_PAGE, timeout=45) as response:
+        page = response.read(2000000)
+    if not all(part in page for part in (b"free API endpoint", b"integrate.api.nvidia.com",
+                                         LIGHTNING.split("/", 1)[1].encode())):
+        raise RouteBlocked("No current free model-specific endpoint evidence")
+    return hashlib.sha256(page).hexdigest()
+
+
+class RouteBlocked(ValueError):
+    pass
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise RouteBlocked("Unapproved endpoint redirect")
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def route_for(model, purpose, payload_hash):
+    path = os.environ.get("NOVEL_PROSE_VERIFIED_ROUTES")
+    if not path:
+        raise RouteBlocked("No verified external route evidence")
+    route = read_json(Path(path)).get(model)
+    if not route:
+        raise RouteBlocked("Model route has no verification")
+    if purpose not in ("pilot", "phase3-dev", "regular-dev", "benchmark-draft", "prompt-experiment"):
+        raise RouteBlocked("External API is restricted to story writing")
+    if route.get("zero_cost") is not True or not (route.get("training_retention_accepted") is True or
+            (route.get("no_training") is True and route.get("retention_verified") is True)):
+        raise RouteBlocked("Free access or content terms unverified")
+    if not all(route.get(k) for k in ("terms", "retention", "upstream", "revision", "verified_at", "expires_at")):
+        raise RouteBlocked("Incomplete route evidence")
+    if datetime.fromisoformat(route["expires_at"]) <= datetime.now(timezone.utc):
+        raise RouteBlocked("Route evidence expired")
+    if purpose not in route.get("purposes", []) or payload_hash not in route.get("approved_payloads", []):
+        raise RouteBlocked("Payload or purpose lacks external permission")
+    if model.startswith("nvidia/") and route["endpoint"] != "https://integrate.api.nvidia.com/v1/chat/completions":
+        raise RouteBlocked("Unexpected NVIDIA endpoint")
+    endpoint = urlsplit(route.get("endpoint", ""))
+    if endpoint.scheme != "https" or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
+        raise RouteBlocked("External endpoint must be an approved HTTPS API")
+    if model.startswith("cline/") and not route.get("model_id", "").endswith(":free"):
+        raise RouteBlocked("Cline free model ID is required")
+    if model.startswith("cline/") and (not endpoint.hostname or
+            not (endpoint.hostname == "cline.bot" or endpoint.hostname.endswith(".cline.bot"))):
+        raise RouteBlocked("Unexpected Cline endpoint")
+    return route
+
+
+def external_complete(model, prompt, *, purpose, system="", target_words, timeout=90, audit=None, temperature=.4):
+    temperature = local_rewriter.validate_temperature(temperature)
+    payload_hash = fingerprint([system, prompt])
+    route = route_for(model, purpose, payload_hash)
+    if route.get("model_id") != model.split("/", 1)[-1]:
+        raise RouteBlocked("Model ID mismatch")
+    if purpose == "phase3-dev" and (model != LIGHTNING or temperature != .9 or system
+            or not route.get("pricing_page_sha256") or route.get("terms") != FREE_PAGE):
+        raise RouteBlocked("Invalid bounded writer configuration")
+    key = os.environ.get(route["key_env"])
+    if not key:
+        raise RouteBlocked("Provider credential unavailable")
+    body = {"model": route["model_id"], "messages": [{"role": "system", "content": system},
+            {"role": "user", "content": prompt}], "max_tokens": min(16384, max(4096, target_words * 5 + 2048)),
+            "temperature": temperature, "stream": True}
+    if model == "nvidia/nvidia/nemotron-3-ultra-550b-a55b":
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    if model == "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b":
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+        body["reasoning_budget"] = 512
+    if model.startswith("nvidia/thinkingmachines/"):
+        body["reasoning_effort"] = "low"
+    if model.startswith("nvidia/moonshotai/"):
+        body["reasoning_effort"] = "low"
+    if model.startswith("cline/google/gemma-4"):
+        body["reasoning"] = {"enabled": False}
+        body["max_tokens"] = min(6144, max(512, target_words * 3))
+    if model.startswith("cline/z-ai/"):
+        body["reasoning"] = {"effort": "low"}
+        body["max_tokens"] = min(16384, max(8192, target_words * 5 + 4096))
+    if model.startswith("cline/"):
+        body["stream"] = False
+    request = Request(route["endpoint"], data=json.dumps(body).encode(),
+                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                               "Accept": "text/event-stream", **({"X-Response-Format": "openai"} if model.startswith("cline/") else {})})
+    started = time.monotonic()
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
+            if "text/event-stream" in response.headers.get("Content-Type", ""):
+                pieces = []
+                finish = None
+                matched = False
+                for raw in response:
+                    if time.monotonic() - started > timeout:
+                        raise RouteBlocked("External writer exceeded wall-clock deadline")
+                    if not raw.startswith(b"data:"):
+                        continue
+                    data = raw[5:].strip()
+                    if data == b"[DONE]":
+                        break
+                    chunk = json.loads(data)
+                    check_cost(chunk)
+                    if chunk.get("model"):
+                        if chunk["model"] != route["model_id"]:
+                            raise RouteBlocked("Provider model changed")
+                        matched = True
+                    for choice in chunk.get("choices", []):
+                        content = choice.get("delta", {}).get("content")
+                        if isinstance(content, str):
+                            pieces.append(content)
+                        finish = choice.get("finish_reason") or finish
+                answer = "".join(pieces)
+                if audit is not None:
+                    write_json(audit, {"model": route["model_id"], "purpose": purpose, "stream": True,
+                                       "temperature": temperature, "max_tokens": body["max_tokens"], "finish_reason": finish,
+                                       "matched_model": matched, "characters": len(answer)})
+                if not matched or finish != "stop" or not answer.strip():
+                    raise RouteBlocked(f"Incomplete writer response (finish={finish!r}, characters={len(answer)}, matched_model={matched})")
+                return answer
+            result = json.load(response)
+        check_cost(result)
+        if result.get("model") != route["model_id"]:
+            raise RouteBlocked("Provider model changed")
+        if audit is not None:
+            usage = result.get("usage") or {}
+            write_json(audit, {"model": result.get("model"), "purpose": purpose, "stream": body["stream"],
+                               "temperature": temperature, "max_tokens": body["max_tokens"], "reasoning": body.get("reasoning"),
+                               "cost": usage.get("cost"), "completion_tokens": usage.get("completion_tokens"),
+                               "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                               "finish_reason": (result.get("choices") or [{}])[0].get("finish_reason")})
+        if model.startswith("cline/") and result.get("usage", {}).get("cost") not in (None, 0):
+            raise RouteBlocked("Provider reported nonzero cost; stop route")
+        choice = result["choices"][0]
+        answer = choice["message"]["content"]
+        if choice["finish_reason"] != "stop" or not isinstance(answer, str) or not answer.strip():
+            raise RouteBlocked(f"Incomplete writer response (finish={choice.get('finish_reason')!r})")
+        return answer
+    except (KeyError, OSError, ValueError) as exc:
+        code = getattr(exc, "code", None)
+        if isinstance(exc, RouteBlocked):
+            raise
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        kind = "timeout" if isinstance(reason, TimeoutError) else type(reason).__name__
+        message = f"External request failed: HTTP {code}" if code else f"External request failed: {kind}"
+        if audit is not None:
+            write_json(audit, {"model": route["model_id"], "purpose": purpose,
+                               "temperature": temperature, "error_kind": kind, "http_status": code,
+                               "elapsed_seconds": time.monotonic() - started})
+        raise RouteBlocked(message) from None
+
+
+def complete(model, prompt, *, purpose="pilot", target_words=None, system="", temperature=.4, **kwargs):
+    if model.startswith("ollama/"):
+        return local_rewriter.complete(model, prompt, target_words=target_words, system=system, temperature=temperature, **kwargs)
+    return external_complete(model, prompt, purpose=purpose, target_words=target_words or kwargs.get("draft_words") or 1000, system=system,
+                             temperature=temperature, timeout=kwargs.get("timeout", 90), audit=kwargs.get("audit"))
+
+
+def model_names(pool):
+    names = [name.strip() for name in pool.split(",")]
+    if all(name.startswith("ollama/") for name in names):
+        local_rewriter.model_names(pool)
+        return names
+    if len(names) != 1 or not names[0].startswith(("nvidia/", "cline/")):
+        raise ValueError("Select one external route or a local Ollama pool")
+    activation(names[0])
+    return names
+
+
+def activation(model):
+    """Only a verified comparison can authorize a regular external executor."""
+    path = os.environ.get("NOVEL_PROSE_VERIFIED_ROUTES")
+    if not path:
+        raise RouteBlocked("External activation evidence is absent")
+    route = read_json(Path(path)).get(model, {})
+    decision = route.get("activation", {})
+    if (decision.get("judge_verified") is not True or decision.get("control_passed") is not True
+            or decision.get("complete") is not True or decision.get("scope") not in ("beat", "scene")
+            or not isinstance(decision.get("material_wins"), int)
+            or decision["material_wins"] < 2
+            or len(decision.get("local_wins", [])) != 2
+            or not all(decision["material_wins"] > count for count in decision["local_wins"])
+            or not decision.get("report_sha256")):
+        raise RouteBlocked("No qualifying matched pilot decision")
+    report_path = decision.get("report_path")
+    if not report_path:
+        raise RouteBlocked("Activation report is missing")
+    report = Path(report_path)
+    if not report.is_file() or hashlib.sha256(report.read_bytes()).hexdigest() != decision["report_sha256"]:
+        raise RouteBlocked("Activation report hash mismatch")
+    evidence = read_json(report)
+    fields = ("model", "scope", "judge_verified", "control_passed", "complete", "material_wins", "local_wins")
+    expected = {key: decision.get(key) for key in fields} | {"model": model}
+    if not any(all(candidate.get(k) == value for k, value in expected.items())
+               for candidate in evidence.get("eligible", [])):
+        raise RouteBlocked("Activation has no matching eligible report decision")
+    if "regular-dev" not in route.get("purposes", []):
+        raise RouteBlocked("Route not approved for regular research")
+    if route.get("zero_cost") is not True or not (route.get("training_retention_accepted") is True or
+            (route.get("no_training") is True and route.get("retention_verified") is True)):
+        raise RouteBlocked("Regular route policies not verified")
+    if not route.get("expires_at") or datetime.fromisoformat(route["expires_at"]) <= datetime.now(timezone.utc):
+        raise RouteBlocked("Regular route evidence expired")
+    return route
+
+
+def model_digests(pool):
+    names = model_names(pool)
+    if names[0].startswith("ollama/"):
+        return local_rewriter.model_digests(pool)
+    return {names[0]: fingerprint(activation(names[0]))}
+
+
+def select_model(pool, task):
+    names = model_names(pool)
+    return local_rewriter.select_model(pool, task) if names[0].startswith("ollama/") else names[0]

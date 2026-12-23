@@ -8,8 +8,9 @@ import math
 import os
 import random
 import re
+import time
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from harness2.core.proposer import ProposerError
@@ -22,6 +23,12 @@ DEFAULT_MODEL = (
     'ollama/huihui_ai/dolphin3-abliterated:8b-llama3.1-q4_K_M'
 )
 PLAIN_END = "[END_REWRITE]"
+
+
+class WriterRequestError(ProposerError):
+    def __init__(self, kind, message, *, status=None, errno=None):
+        super().__init__(message)
+        self.kind, self.status, self.errno = kind, status, errno
 
 
 class WriterTransportError(ValueError):
@@ -49,10 +56,18 @@ def _request(path, payload=None, *, timeout):
         # The rewrite bridge communicates only with the local, uncredentialed server.
         with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
             result = json.load(response)
-    except (URLError, OSError, ValueError) as exc:
-        raise ProposerError(f"Local Ollama request failed ({type(exc).__name__})") from exc
+    except HTTPError as exc:
+        raise WriterRequestError("http_error", f"Local Ollama HTTP {exc.code}", status=exc.code) from exc
+    except (URLError, OSError) as exc:
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        kind = "timeout" if isinstance(reason, TimeoutError) else "connection_error"
+        errno = getattr(reason, "errno", None)
+        raise WriterRequestError(kind, f"Local Ollama {kind} ({type(reason).__name__}, errno={errno})",
+                                 errno=errno) from exc
+    except ValueError as exc:
+        raise WriterRequestError("invalid_json", "Local Ollama returned invalid JSON") from exc
     if not isinstance(result, dict) or result.get("error"):
-        raise ProposerError("Local Ollama returned an error")
+        raise WriterRequestError("provider_reply_error", "Local Ollama returned an error")
     return result
 
 
@@ -164,6 +179,30 @@ def generation_limits(name, prompt, system, *, draft_words=None, target_words=No
                                provider_invoked=False)
 
 
+MAX_STRUCTURED_TARGETS = 16
+
+
+def validate_request(prompt, *, response_format=None, tagged=False, structured=False):
+    """Validate target IDs without invoking a writer."""
+    if response_format not in (None, "plain", "tagged", "structured"):
+        raise ValueError("Unknown writer response format")
+    if response_format is not None:
+        tagged = response_format in ("tagged", "structured")
+        structured = response_format == "structured"
+    targets = {key: key for key in re.findall(r"\[(P\d+)\]", prompt)} if tagged else {}
+    if structured and len(targets) > MAX_STRUCTURED_TARGETS:
+        raise ValueError("Too many tagged passages for a bounded rewrite (maximum 16); group beats or use plain response")
+    if response_format in ("tagged", "structured") and not targets:
+        raise ValueError("Tagged response requires explicit source IDs")
+    return tagged, structured, targets
+
+
+def validate_temperature(temperature):
+    if type(temperature) not in (float, int) or not 0 <= temperature <= 1.5:
+        raise ValueError("Invalid writer temperature")
+    return temperature
+
+
 def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, num_predict=4096,
              stop=(), tagged=False, structured=False, response_format=None, draft_words=None,
              target_words=None, model_digest=None, capture_text=False, temperature=.4):
@@ -171,23 +210,15 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
     if capture_text and (not audit.parent.is_dir() or audit.parent.stat().st_mode & 0o077):
         raise WriterTransportError("audit_directory", "Raw writer trace requires a private audit directory",
                                    provider_invoked=False)
-    if response_format not in (None, "plain", "tagged", "structured"):
-        raise ValueError("Unknown writer response format")
-    if response_format is not None:
-        tagged = response_format in ("tagged", "structured")
-        structured = response_format == "structured"
-    targets = {key: key for key in re.findall(r"\[(P\d+)\]", prompt)} if tagged else {}
+    tagged, structured, targets = validate_request(prompt, response_format=response_format,
+                                                   tagged=tagged, structured=structured)
     schema = {}
     if structured and targets:
-        if len(targets) > 16:
-            raise ValueError("Too many tagged passages for a bounded rewrite")
         schema["format"] = {"type": "object", "properties": {k: {"type": "string"} for k in targets},
                             "required": list(targets), "additionalProperties": False}
         prompt += ("\nTransport format: return one JSON object with keys " + ", ".join(targets) +
                    ". Each value is the complete corresponding passage, without tags or explanation. "
                    "Use the original passage if abstaining. The host adds the tags.")
-    if response_format in ("tagged", "structured") and not targets:
-        raise ValueError("Tagged response requires explicit source IDs")
     if response_format == "plain":
         # An explicit terminator gives open-ended storytelling checkpoints a
         # stopping condition beyond the next EOS token. It is never prose.
@@ -214,9 +245,7 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
         context = 8192 if name.startswith("gemma4:") or name == "qwen3:30b-a3b-instruct-2507-q4_K_M" else 16384
     if type(num_predict) is not int or not 1 <= num_predict <= context:
         raise ValueError("Invalid writer output limit")
-    if type(temperature) not in (float, int) or not 0 <= temperature <= 1.5:
-        raise ValueError("Invalid writer temperature")
-    options = {"num_ctx": context, "num_predict": num_predict, "temperature": temperature}
+    options = {"num_ctx": context, "num_predict": num_predict, "temperature": validate_temperature(temperature)}
     if seed is not None:
         options["seed"] = seed
     if stop:
@@ -224,6 +253,7 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
     if name.casefold().startswith("r4c3r/mistral-7b-instruct-v0.3-heretic:"):
         # This registry build declares a ChatML template but omits stop parameters.
         options["stop"] = [*options.get("stop", []), "<|im_start|>", "<|im_end|>", "[INST]", "[/INST]", "</s>"]
+    started = time.monotonic()
     try:
         result = _request("/api/chat", {"model": name, "messages": messages, "stream": False, **schema,
                                        "keep_alive": "5m", "options": options,
@@ -231,8 +261,11 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
     except ProposerError as exc:
         _save_audit(audit, {"channel": "ollama", "model": name, "model_digest": model_digest,
                             "failure_kind": "provider_error", "provider_invoked": True,
-                            "generation_options": options}, capture_text=capture_text)
-        raise WriterTransportError("provider_error", "Local writer request failed",
+                            "generation_options": options, "error_detail": str(exc) if isinstance(exc, WriterRequestError) else "Local writer request failed",
+                            "error_kind": getattr(exc, "kind", "unknown"), "http_status": getattr(exc, "status", None),
+                            "errno": getattr(exc, "errno", None), "elapsed_seconds": time.monotonic() - started},
+                    capture_text=capture_text)
+        raise WriterTransportError("provider_error", str(exc) if isinstance(exc, WriterRequestError) else "Local writer request failed",
                                    provider_invoked=True) from exc
     message = result.get("message") or {}
     answer = message.get("content")

@@ -31,10 +31,10 @@ def evaluation_identity(adapter):
     from scripts.reference_expansion import reference_identity
     root = Path(__file__).resolve().parent
     names = ("evolution.py", "evaluate_prose.py", "diversity.py", "prose_reward.py", "local_rewriter.py",
-             "candidate_worker.py", "candidate_isolation.py", "research_schedule.py", "specialists.py",
-             "specialist_pipeline.py", "prose_calibration.py", "reference_expansion.py", "stylometrics.py")
+             "candidate_worker.py", "candidate_isolation.py", "writer_providers.py", "verified_packages.py", "research_schedule.py", "specialists.py",
+             "specialist_pipeline.py", "prose_calibration.py", "reference_expansion.py", "stylometrics.py", "prose_checkpoint.py")
     digest = hashlib.sha256()
-    for path in [*(root / name for name in names), SANDBOX / "edit_policy.py"]:
+    for path in [*(root / name for name in names), *sorted((root / "provisional_seed").glob("*.py")), SANDBOX / "edit_policy.py", SANDBOX / "rewrite_tools.py"]:
         if path.exists():
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
@@ -218,7 +218,7 @@ def run_research(adapter, args, modes, dev):
     if any(not model.startswith("codex_cli/") for model in
            (adapter.proposer_model, adapter.judge_model)):
         raise ValueError("Code evolution requires Codex for proposing and judging")
-    from scripts.local_rewriter import model_names
+    from scripts.writer_providers import model_names
 
     model_names(adapter.executor_model)
     if args.split not in ("all", "train", "dev"):
@@ -260,6 +260,13 @@ def run_research(adapter, args, modes, dev):
             raise ValueError("Keep the existing mode order for this continuous run")
         done = 0
         while args.continuous or done < args.rounds:
+            prior = state.get("last_reflection", {})
+            if prior.get("status") == "pending" and state["round"] > 0:
+                from scripts.prose_experience import reflect_round
+                previous = root / f"round-{state['round']:06d}"
+                reflection = reflect_round(adapter, previous, timeout=getattr(args, "proposer_timeout", 120))
+                state["last_reflection"] = {"id": reflection["id"], "status": reflection["status"]}
+                write_json(state_file, state)
             index = state["round"]
             target = root / f"round-{index + 1:06d}"
             mode = modes[index % len(modes)]
@@ -296,6 +303,11 @@ def run_research(adapter, args, modes, dev):
             state["round"] += 1
             state["mode_order"] = modes
             write_json(state_file, state)
+            if state.get("last_reflection", {}).get("status") == "pending":
+                from scripts.prose_experience import reflect_round
+                reflection = reflect_round(adapter, target, timeout=getattr(args, "proposer_timeout", 120))
+                state["last_reflection"] = {"id": reflection["id"], "status": reflection["status"]}
+                write_json(state_file, state)
             done += 1
             print(f"Round {index + 1} complete. {target / 'summary.json'}", flush=True)
             if args.continuous or done < args.rounds:
