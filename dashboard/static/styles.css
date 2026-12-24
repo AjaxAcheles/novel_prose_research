@@ -52,9 +52,12 @@ main { max-width: 1400px; padding: 1rem clamp(.8rem, 4vw, 3rem); margin: auto; d
 .panel { padding: .85rem; }
 .panel-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .65rem; margin-bottom: .8rem; }
 .chart { margin: .15rem 0; min-height: 8rem; }
-.chart svg { display: block; width: 100%; overflow: visible; }
+.chart svg { display: block; width: 100%; overflow: hidden; }
 .chart svg text { fill: var(--muted); font: 11px var(--mono); }
 .chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .zero-line { stroke: #6a7c93; stroke-width: 1.5; }
+.chart .run-divider { stroke: #475569; stroke-width: 1; stroke-dasharray: 3 4; }
+.chart .run-tag { fill: var(--accent); font: 10px var(--mono); }
 .chart [tabindex] { cursor: pointer; }
 .chart [tabindex]:focus { outline: none; }
 .chart [tabindex]:focus .point, .chart [tabindex]:hover .point { stroke: var(--text); stroke-width: 2.5; }

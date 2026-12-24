@@ -1,8 +1,12 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const families = {algorithmic: "#9be4d4", classifier: "#b9a7fc", prompt: "#ffd28b",
-  hybrid: "#f6a8c4", refinement: "#8fc7fa"};
+const families = {
+  algorithmic: "#9be4d4", classifier: "#b9a7fc", "local-model": "#7fd4ff",
+  prompt: "#ffd28b", hybrid: "#f6a8c4", "full-scene": "#ff9e7d",
+  "narrative-plan": "#a6e38f", "voice-context": "#f2c6ff",
+  competing: "#ffe875", refinement: "#8fc7fa"
+};
 const stageLabels = {"mini-dev": "Mini-dev", "full-dev": "Full dev", "held-out": "Held-out"};
 const names = {champion: "Champion", mini_dev: "Best mini-dev", full_dev: "Best full dev", rounds: "Rounds",
   evaluations: "Evaluations", noops: "No-op candidates", promoted: "Promotions", pending_reviews: "Pending reviews"};
@@ -220,18 +224,28 @@ function renderOverview(data) {
   byId("bind").textContent = [bind.local, bind.zerotier && bind.interface + " · " + bind.zerotier].filter(Boolean).join("  |  ");
 }
 
-function scorePoints() {
-  const rounds = [...roundData].reverse();
-  return rounds.flatMap((round, index) => round.candidates.flatMap((candidate, branchIndex) => {
+function filteredRounds() {
+  const scope = byId("chart-scope")?.value || "grounded-craft-v3";
+  if (scope === "all") return roundData;
+  if (scope === "current") {
+    const activeRun = lastOverview?.current?.run_id;
+    return activeRun ? roundData.filter((round) => round.run_id === activeRun) : [];
+  }
+  return roundData.filter((round) => (round.rubric || "legacy") === scope);
+}
+
+function scorePoints(rounds) {
+  const ordered = [...rounds].reverse();
+  return ordered.flatMap((round, index) => round.candidates.flatMap((candidate, branchIndex) => {
     const points = [];
-    const x = index + (branchIndex - (round.candidates.length - 1) / 2) * 0.16;
+    const x = index + (branchIndex - (round.candidates.length - 1) / 2) * 0.14;
     const stage = candidate.stage || "mini-dev";
     if (Number.isFinite(candidate.composite)) points.push({round, candidate, score: candidate.composite, stage, x});
     if (stage !== "mini-dev" && Number.isFinite(candidate.mini_dev?.composite)) {
-      points.push({round, candidate, score: candidate.mini_dev.composite, stage: "mini-dev", x: x - 0.12});
+      points.push({round, candidate, score: candidate.mini_dev.composite, stage: "mini-dev", x: x - 0.08});
     }
     if (round.selected === candidate.branch && Number.isFinite(round.held_out.composite)) {
-      points.push({round, candidate, score: round.held_out.composite, stage: "held-out", x: x + 0.12});
+      points.push({round, candidate, score: round.held_out.composite, stage: "held-out", x: x + 0.08});
     }
     return points;
   }));
@@ -292,27 +306,85 @@ function selectPoint(point) {
 
 function renderChart() {
   const target = byId("chart");
+  const scope = byId("chart-scope")?.value || "grounded-craft-v3";
+  byId("chart-scale").textContent = scope === "grounded-craft-v3"
+    ? "Signed delta scale · 0.00 = tie/abstention · >0 = literary improvement · <0 = failure/penalty"
+    : scope === "legacy"
+      ? "Legacy pre-redesign rubric (0–1 composite scale, not comparable to grounded-craft-v3)"
+      : scope === "current"
+        ? "Filtered to active run namespace"
+        : "Warning: mixes legacy (0–1) and grounded-craft-v3 (signed delta) rubrics";
   if (!roundData.length) return;
-  const points = scorePoints();
-  byId("chart-meta").textContent = points.length + " scored outcomes";
+  const scopedRounds = filteredRounds();
+  const points = scorePoints(scopedRounds);
+  byId("chart-meta").textContent = points.length + " scored outcomes · " + scopedRounds.length + " rounds";
   if (!points.length) {
-    target.replaceChildren(element("p", "Scores will appear as rounds report results.", "empty"));
+    target.replaceChildren(element("p",
+      scope === "current"
+        ? "No finalized scores for the active run yet (round still in progress). Switch scope to see prior grounded-craft-v3 rounds."
+        : "No scored outcomes in this scope yet.",
+      "empty"));
+    byId("chart-detail").textContent = "Select a point to inspect its candidate and gates.";
+    byId("legend").replaceChildren();
+    showGates(null, "mini-dev");
     return;
   }
-  const width = Math.max(270, target.clientWidth || 300);
-  const height = width < 450 ? 180 : 226;
+  const scores = points.map((point) => point.score);
+  const rawMin = Math.min(0, ...scores);
+  const rawMax = Math.max(0.25, ...scores);
+  const yMin = Math.floor((rawMin - 0.001) * 4) / 4;
+  const yMax = Math.ceil((rawMax + 0.001) * 4) / 4;
+  const span = Math.max(0.25, yMax - yMin);
+  const tickStep = span > 1.5 ? 0.5 : 0.25;
+  const ticks = [];
+  for (let v = yMin; v <= yMax + 1e-9; v += tickStep) ticks.push(Math.round(v * 100) / 100);
+  if (!ticks.includes(0) && yMin < 0 && yMax > 0) ticks.push(0);
+  ticks.sort((a, b) => a - b);
+
+  const width = Math.max(300, target.clientWidth || 320);
+  const height = width < 450 ? 220 : 270;
   const chart = svg("svg", {viewBox: "0 0 " + width + " " + height, role: "group", "aria-label": "Composite scores by round"});
-  const left = 37, right = width - 18, top = 15, bottom = height - 31;
-  const x = (index) => left + (index + 0.5) / roundData.length * (right - left);
-  const y = (value) => bottom - value * (bottom - top);
-  for (const value of [0, 0.25, 0.5, 0.75, 1]) {
-    chart.append(svg("line", {x1: left, y1: y(value), x2: right, y2: y(value), class: "grid"}),
-      svg("text", {x: 1, y: y(value) + 4}, value.toFixed(2)));
+  const left = 46, right = width - 20, top = 26, bottom = height - 38;
+  const count = Math.max(1, scopedRounds.length);
+  const x = (index) => left + (index + 0.5) / count * (right - left);
+  const y = (value) => bottom - ((value - yMin) / span) * (bottom - top);
+
+  for (const value of ticks) {
+    const cls = value === 0 ? "zero-line" : "grid";
+    chart.append(
+      svg("line", {x1: left, y1: y(value), x2: right, y2: y(value), class: cls}),
+      svg("text", {x: left - 6, y: y(value) + 4, "text-anchor": "end"}, value.toFixed(2))
+    );
   }
-  const stride = Math.max(1, Math.ceil(roundData.length / Math.floor((right - left) / 34)));
-  [...roundData].reverse().forEach((round, index) => {
-    if (index % stride === 0) chart.append(svg("text", {x: x(index), y: bottom + 19, "text-anchor": "middle"}, "R" + round.round));
+
+  const ordered = [...scopedRounds].reverse();
+  const runGroups = [];
+  ordered.forEach((round, index) => {
+    if (!runGroups.length || runGroups.at(-1).run_id !== round.run_id) {
+      runGroups.push({run_id: round.run_id, start: index, end: index});
+    } else {
+      runGroups.at(-1).end = index;
+    }
   });
+  for (const group of runGroups) {
+    if (group.start > 0) {
+      const dividerX = left + group.start / count * (right - left);
+      chart.append(svg("line", {x1: dividerX, y1: top, x2: dividerX, y2: bottom, class: "run-divider"}));
+    }
+    const midX = (x(group.start) + x(group.end)) / 2;
+    const tag = group.run_id.length > 10 ? "…" + group.run_id.slice(-6) : group.run_id;
+    const labelNode = svg("text", {x: midX, y: 14, "text-anchor": "middle", class: "run-tag"}, tag);
+    labelNode.append(svg("title", {}, group.run_id));
+    chart.append(labelNode);
+  }
+
+  const stride = Math.max(1, Math.ceil(count / Math.max(1, Math.floor((right - left) / 36))));
+  ordered.forEach((round, index) => {
+    if (index % stride === 0) {
+      chart.append(svg("text", {x: x(index), y: bottom + 19, "text-anchor": "middle"}, "R" + round.round));
+    }
+  });
+
   for (const point of points) {
     const label = describePoint(point);
     const group = svg("g", {tabindex: 0, role: "button", "aria-label": label});
@@ -330,8 +402,11 @@ function renderChart() {
     chart.append(group);
   }
   target.replaceChildren(chart);
+
+  const presentFamilies = new Set(points.map((point) => point.candidate.family));
   const legend = [];
   for (const [name, color] of Object.entries(families)) {
+    if (!presentFamilies.has(name)) continue;
     const item = element("span");
     const dot = svg("svg", {width: 13, height: 13, "aria-hidden": "true"});
     dot.append(pointShape("mini-dev", 6.5, 6.5, color));
@@ -664,6 +739,7 @@ for (const name of ["harness", "bot"]) byId(name + "-tab").addEventListener("cli
   startLogs();
 });
 for (const id of ["split", "book"]) byId(id).addEventListener("change", renderMatrix);
+byId("chart-scope").addEventListener("change", renderChart);
 byId("tail").addEventListener("change", startLogs);
 byId("log-filter").addEventListener("input", renderLogs);
 byId("scroll").addEventListener("change", renderLogs);

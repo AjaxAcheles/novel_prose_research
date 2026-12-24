@@ -37,7 +37,18 @@
     </div>
   </section>
   <section class="panel" id="scores">
-    <div class="panel-header"><h2>Score progression</h2><div class="sub" id="chart-meta"></div></div>
+    <div class="panel-header">
+      <div><h2>Score progression</h2><div class="sub" id="chart-scale"></div></div>
+      <div class="controls">
+        <label>Scope <select id="chart-scope">
+          <option value="grounded-craft-v3" selected>Latest rubric (grounded-craft-v3)</option>
+          <option value="current">Active run only</option>
+          <option value="legacy">Legacy rubric (0–1 scale)</option>
+          <option value="all">All rubrics (mixed scales)</option>
+        </select></label>
+        <div class="sub" id="chart-meta"></div>
+      </div>
+    </div>
     <div class="chart" id="chart"></div>
     <p id="chart-detail" class="chart-detail" aria-live="polite">Select a point to inspect its candidate and gates.</p>
     <div id="legend" class="legend"></div>

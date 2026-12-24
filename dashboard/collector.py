@@ -592,8 +592,22 @@ class Collector:
             updated = (self.root / path).stat().st_mtime
         except OSError:
             updated = 0
+        rubric = summary.get("rubric")
+        if not isinstance(rubric, str) or not rubric.strip():
+            for branch in branches:
+                for split, row in (self._evaluations(path / branch / "evaluations") +
+                                   self._evaluations(path / "evaluations" / branch)):
+                    j_rub = (row.get("judge") or {}).get("rubric") if isinstance(row.get("judge"), dict) else None
+                    if isinstance(j_rub, str) and j_rub.strip():
+                        rubric = j_rub.strip()
+                        break
+                if rubric:
+                    break
+        if not rubric:
+            rubric = "legacy" if summary else "pending"
         return {"run_id": path.parent.name, "round_id": path.name, "round": int(ROUND_ID.fullmatch(path.name)[1]),
                 "mode": summary.get("mode") or snapshot.get("mode"), "complete": bool(summary),
+                "rubric": rubric,
                 "selected": selected if isinstance(selected, str) else None, "promoted": summary.get("promoted") is True,
                 "held_out": plain_fields(summary.get("held_out"), BRANCH_FIELDS),
                 "champion": plain_fields(summary.get("champion"), (*BRANCH_FIELDS, "name", "round_id")),
