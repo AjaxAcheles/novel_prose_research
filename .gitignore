@@ -18,6 +18,11 @@ auth.json
 references/
 benchmark_data/
 datasets/
+!/scripts/datasets/
+/scripts/datasets/*
+!/scripts/datasets/*.py
+!/scripts/datasets/manifest.json
+!/scripts/datasets/README.md
 data/
 runs/
 *.epub
