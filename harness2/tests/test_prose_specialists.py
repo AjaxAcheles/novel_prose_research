@@ -131,7 +131,7 @@ class GroundedEditingTests(unittest.TestCase):
 
 class SpecialistTests(unittest.TestCase):
     def test_single_win_five_abstentions_and_restart(self):
-        adapter = Mock(judge_model="codex_cli/default")
+        adapter = Mock(judge_model="codex_cli/default", executor_model="fixture", proposer_model="fixture")
         draft = "Rain hit the roof. We waited."
         rewrite = "Rain drummed overhead. We waited."
         adapter.scene.return_value = {"ai_draft": draft, "metadata": {}, "quality_tier": "poor"}
@@ -168,7 +168,7 @@ class SpecialistTests(unittest.TestCase):
             self.assertEqual(empty, {})
 
     def test_unchanged_specialist_spends_no_judge_calls(self):
-        adapter = Mock(judge_model="codex_cli/default")
+        adapter = Mock(judge_model="codex_cli/default", executor_model="fixture", proposer_model="fixture")
         draft = "Rain hit the roof. We waited."
         adapter.scene.return_value = {"ai_draft": draft, "metadata": {}, "quality_tier": "poor"}
         spec = dict(specialist=True, target_defect="distance")

@@ -16,7 +16,7 @@ from harness2.core.proposer import ProposerError
 from scripts.prose_reward import RUBRIC_VERSION
 from scripts import evolution
 from scripts.candidate_isolation import CodexJudge, probe_isolation
-from scripts.evaluate_prose import evaluate, preferences
+from scripts.evaluate_prose import bind_ratings, evaluate, preferences
 from scripts.prose_common import (
     RUNS, SANDBOX, InvalidModelReply, read_json, write_json, words,
 )
@@ -30,7 +30,7 @@ FIELDS = (
 def evaluation_identity(adapter):
     from scripts.reference_expansion import reference_identity
     root = Path(__file__).resolve().parent
-    names = ("evolution.py", "evaluate_prose.py", "diversity.py", "prose_reward.py", "local_rewriter.py",
+    names = ("evolution.py", "wqrm_shadow.py", "datasets/build_calibration/wqrm_cpu.py", "evaluate_prose.py", "diversity.py", "prose_reward.py", "local_rewriter.py",
              "candidate_worker.py", "candidate_isolation.py", "writer_providers.py", "verified_packages.py", "research_schedule.py", "specialists.py",
              "specialist_pipeline.py", "prose_calibration.py", "reference_expansion.py", "stylometrics.py", "prose_checkpoint.py")
     digest = hashlib.sha256()
@@ -111,6 +111,7 @@ def _evaluate_candidate(adapter, recipe, key, tasks, state, snapshot, round_root
             champ_run = adapter.execute_recipe(task, champion["recipe"], champion["run_id"])
             champion_text = read_json(champ_run / "result.json")["rewritten_text"]
         judge = CodexJudge(adapter.judge_model, audit=round_root / "judge_audit" / str(snapshot.get("retry", 0)))
+        bind_ratings(judge, round_root.parent / "ratings" / task.split("/")[0], evaluation_identity(adapter))
         verdict = evaluate(scene, result, champion_text, judge, label=f"{key}-{task}",
                            seed=f"{seed}:{round_root.name}:{key}:{task}", calibration=snapshot["calibration"])
         row = {"task": task, "candidate": key, "result": result, "judge": verdict,

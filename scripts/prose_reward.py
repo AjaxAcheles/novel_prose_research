@@ -2,7 +2,9 @@
 from collections import Counter
 from statistics import mean
 
-RUBRIC_VERSION = "grounded-craft-v3"
+PAIRWISE_VERSION = "grounded-craft-v3"
+RUBRIC_VERSION = "independent-x2-v4"
+TIE_THRESHOLD = .35
 PRIMARY = ("immersion", "specificity", "characterization", "voice")
 DIMENSIONS = {"immersion": .25, "characterization": .20, "voice": .20,
               "specificity": .15, "momentum": .10, "rhythm": .10}
@@ -20,6 +22,21 @@ def craft_result(votes):
     axes = {name: mean(v["dimensions"][name] * (1 if v["candidate_side"] == "A" else -1)
                        for v in votes) for name in DIMENSIONS}
     delta = sum(axes[k] * w for k, w in DIMENSIONS.items()) / 2
+    return _craft(axes, delta, PAIRWISE_VERSION, 0.)
+
+
+def independent_result(candidate, reference):
+    """Inputs are per-axis means of two 1–7 ratings. Keep raw score units."""
+    axes = {k: candidate[k] - reference[k] for k in DIMENSIONS}
+    delta = sum(round(100 * weight) * axes[k] for k, weight in DIMENSIONS.items()) / 100
+    score = .5 if abs(delta) <= TIE_THRESHOLD else float(delta > 0)
+    return _craft(axes, delta, RUBRIC_VERSION, TIE_THRESHOLD) | {
+        "score": score, "decision": {0.: "other", .5: "Tie", 1.: "candidate"}[score],
+        "tie_threshold": TIE_THRESHOLD,
+    }
+
+
+def _craft(axes, delta, rubric, threshold):
     primary_gains = [name for name in PRIMARY if axes[name] >= MATERIAL_AXIS]
     losses = [name for name, value in axes.items() if value <= -MATERIAL_AXIS]
     protected = [name for name in ("characterization", "voice") if axes[name] <= -MATERIAL_AXIS]
@@ -30,9 +47,9 @@ def craft_result(votes):
         and set(losses) <= SECONDARY
         and all(axes[name] >= -1 for name in losses)
     )
-    material_win = bool(primary_gains) and delta > 0 and tradeoff and not protected
+    material_win = bool(primary_gains) and delta > threshold and tradeoff and not protected
     return {
-        "rubric": RUBRIC_VERSION, "delta": delta, "craft": axes,
+        "rubric": rubric, "delta": delta, "craft": axes,
         "wins": primary_gains if material_win else [], "losses": losses,
         "material_win": material_win, "tradeoff_acceptable": tradeoff,
         "protected_regression": bool(protected), "protected_losses": protected,
@@ -45,15 +62,17 @@ def call_bonus(calls):
 
 def cohort_reward(rows):
     """Score new comparisons continuously. Preserve historical rubric calculations."""
-    if any(row.get("rubric") == RUBRIC_VERSION
-           or row.get("judge", {}).get("rubric") == RUBRIC_VERSION
-           or row.get("judge", {}).get("comparisons", {}).get("draft", {}).get("rubric") == RUBRIC_VERSION
-           for row in rows):
-        return _current_cohort(rows)
+    versions = {v for row in rows for v in (
+        row.get("rubric"), row["judge"].get("rubric"),
+        row["judge"].get("comparisons", {}).get("draft", {}).get("rubric")) if v}
+    if len(versions) > 1:
+        raise ValueError("Incompatible literary rubrics in one cohort")
+    if versions & {PAIRWISE_VERSION, RUBRIC_VERSION}:
+        return _current_cohort(rows, versions.pop())
     return _legacy_cohort(rows)
 
 
-def _current_cohort(rows):
+def _current_cohort(rows, rubric):
     groups = {tier: [] for tier in TIER_WEIGHTS}
     material = {tier: [] for tier in TIER_WEIGHTS}
     protected = unacceptable = incomplete = strong_losses = voice_losses = 0
@@ -81,7 +100,8 @@ def _current_cohort(rows):
                 strong_losses += 1
             gains.update(comparison.get("wins", []))
             regressions.update(losses)
-            outcome = "win" if win else "loss" if value < 0 else "tie"
+            outcome = ("win" if win else "tie" if comparison.get("decision") == "Tie"
+                       else "loss" if value < 0 else "tie")
         elif gate == "noop" and row.get("edit_ratio") == 0:
             value, outcome = 0., "abstention"
         else:
@@ -104,7 +124,7 @@ def _current_cohort(rows):
         and not (protected or unacceptable or strong_losses or incomplete)
     )
     return {
-        "rubric": RUBRIC_VERSION, "quality": score, "quality_by_tier": means,
+        "rubric": rubric, "quality": score, "quality_by_tier": means,
         "quality_eligible": eligible, "outcomes": dict(outcomes), "gains": dict(gains),
         "regressions": dict(regressions), "strong_control_losses": strong_losses,
         "severe_voice_losses": voice_losses, "protected_regressions": protected,

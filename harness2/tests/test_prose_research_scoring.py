@@ -21,7 +21,7 @@ def vote(side="A", **axes):
 
 
 def row(tier, comparison, calls=1):
-    return {"quality_tier": tier, "judge": {"gate": "passed", "rubric": RUBRIC_VERSION,
+    return {"quality_tier": tier, "judge": {"gate": "passed", "rubric": comparison["rubric"],
                                            "comparisons": {"draft": comparison}},
             "result": {"llm_calls": calls}}
 
@@ -70,7 +70,7 @@ class SemanticJudgeTests(TestCase):
         verdict = pairwise(scene, "She waited by the wall.", "She waited by the door.", judge,
                            "fixture", rng=random.Random(1), calibration="", always_swap=True)
         self.assertEqual(judge.call.call_count, 2)
-        payload = json.loads(judge.call.call_args_list[0].args[0].split("\\n\\n", 1)[1])
+        payload = json.loads(judge.call.call_args_list[0].args[0].split("\n\n", 1)[1])
         self.assertEqual(payload["context"]["before"], scene["context_before"])
         self.assertEqual(payload["context"]["after"], scene["context_after"])
         self.assertEqual(verdict["score"], .5)
@@ -145,10 +145,10 @@ class VerificationTests(TestCase):
                 expected = choice["preference"]
                 predictions[pair["id"]] = expected if index < correct[batch - 1] else "Tie"
         def choose(scene, candidate, other, judge, label, **kwargs):
-            self.assertTrue(kwargs["always_swap"])
+            self.assertEqual(kwargs["calibration"], "guidance")
             self.assertEqual(scene["context_before"], "Previous page.")
             return {"decision": predictions[label], "score": .5, "delta": 0., "votes": []}
-        with (patch("scripts.evaluate_prose.pairwise", side_effect=choose) as call,
+        with (patch("scripts.evaluate_prose.independent", side_effect=choose) as call,
               patch.object(calibration, "_safety_check", return_value=[{"passed": True}])):
             report = calibration.refresh_verification("codex_cli/test", "guidance", identity="version",
                                                        root=root, judge=Mock())

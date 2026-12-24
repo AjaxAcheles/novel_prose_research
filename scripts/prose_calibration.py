@@ -377,7 +377,8 @@ def _selected_batches(root, role, exclude=()):
 
 
 def _evaluate_batches(selected, judge, calibration, binding, root):
-    from scripts.evaluate_prose import pairwise
+    from scripts.evaluate_prose import bind_ratings, independent
+    bind_ratings(judge, root / "novel_prose" / "verification-ratings", binding)
 
     batches, cases = [], []
     for batch, pairs in sorted(selected.items()):
@@ -392,16 +393,15 @@ def _evaluate_batches(selected, judge, calibration, binding, root):
             if checkpoint.exists():
                 verdict = read_json(checkpoint)
             else:
-                verdict = pairwise(scene, pair["candidate"], pair["comparison"], judge, pair_id,
-                                   rng=random.Random(key), calibration=calibration, always_swap=True,
-                                   always_judge=True)
+                verdict = independent(scene, pair["candidate"], pair["comparison"], judge, pair_id,
+                                   calibration=calibration)
                 write_json(checkpoint, verdict)
             results.append({"pair_id": pair_id, "author_id": pair["author_id"], "batch": batch,
                             "case_kind": pair.get("case_kind", "editor_comparison"),
                             "human": vote["preference"], "judge": verdict["decision"].lower(),
                             "margin": abs(verdict["score"] - .5), "judge_delta": verdict["delta"],
                             "voted_strength": vote.get("strength", 0),
-                            "order_disagreement": len({v["candidate_score"] for v in verdict["votes"]}) > 1})
+                            "order_disagreement": None, "repeat_disagreement": len({v["candidate_score"] for v in verdict["votes"]}) > 1})
         correct = sum(row["human"] == row["judge"] for row in results)
         batches.append({"batch": batch, "count": len(results), "matches": correct, "passed": correct >= REQUIRED_MATCHES})
         cases.extend(results)
@@ -430,7 +430,7 @@ def _safety_check(judge):
 
 
 def refresh_verification(judge_model, calibration, *, identity=None, root=RUNS, judge=None):
-    """Verify only completed independent cohorts, checkpointing every pairwise vote."""
+    """Verify only completed independent cohorts, checkpointing each independent comparison."""
     from scripts.candidate_isolation import CodexJudge
 
     binding = _binding(judge_model, calibration, identity)

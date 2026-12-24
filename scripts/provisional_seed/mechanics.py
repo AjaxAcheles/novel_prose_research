@@ -2,6 +2,31 @@
 import re
 from .edit_policy import tagged_blocks
 
+def _past_suspicion(source, target):
+    """License just a past causative becoming a past parenthetical.
+
+    Compare the two clauses in their causal roles, preserving all arguments,
+    negatives and ordering within each. No general tense or modal stemming.
+    """
+    found = re.fullmatch(
+        r"(?:The fact that )?([^.!?,;]+) made (him|her|them|me|[A-Z][a-z]+) "
+        r"suspect that ([^.!?,;]+)\.", source)
+    if not found:
+        return False
+    cause, actor, claim = found.groups()
+    subject = {"him": "he", "her": "she", "them": "they", "me": "I"}.get(actor, actor)
+    claims = {claim, re.sub(r"^somebody\b", "someone", claim)}
+    # In the parenthetical only, past suspicion scopes the perfect modal.
+    for statement in tuple(claims):
+        if re.fullmatch(r"(?:someone|somebody|he|she|they|[A-Z][a-z]+) had [a-z]+(?:ed|en)", statement):
+            claims.add(statement.replace(" had ", " might have ", 1))
+    causes = {cause}
+    if re.fullmatch(r"the [a-z]+ had been [a-z]+ed again", cause):
+        causes.add(cause.replace(" had been ", " was "))
+    return any(target == f"{s[0].upper() + s[1:]}, {subject} suspected, because {reason}."
+               for s in claims for reason in causes)
+
+
 def protected_sentence_anchors(original, replacement):
     """Reject new proper-name tokens and lost explicitly qualified observations."""
     def proper_tokens(text):
@@ -20,7 +45,29 @@ def protected_sentence_anchors(original, replacement):
         r"imagine(?:s|d)?|guess(?:es|ed)?|assume(?:s|d)?|believe(?:s|d)?)\b", re.I)
     required = {m[0].casefold() for m in qualifiers.finditer(original)}
     retained = {m[0].casefold() for m in qualifiers.finditer(replacement)}
-    return required <= retained
+    if "suspect" in required and "suspected" in retained and "suspect" not in retained:
+        return _past_suspicion(original, replacement)
+    if not required <= retained:
+        return False
+    # Protect the actor sequence and polarity of qualified observations even
+    # when a rewrite retains the same set of names and uncertainty words.
+    names = set(re.findall(r"\b[A-Z][a-z]+\b", original)) & set(re.findall(r"\b[A-Z][a-z]+\b", replacement))
+    def ordered_names(text):
+        return [w for w in re.findall(r"\b[A-Z][a-z]+\b", text) if w in names]
+    if ordered_names(original) != ordered_names(replacement):
+        return False
+    if required:
+        anchors = re.compile(r"\b(?:I|he|she|they|we|you|him|her|them|me|us|not|never|no|"
+                             r"before|after|then|until|first|later|\w+n['’]t)\b", re.I)
+        def roles(text):
+            return [m[0].casefold() for m in anchors.finditer(text)]
+        if roles(original) != roles(replacement):
+            return False
+        if [m[0].lower() for m in qualifiers.finditer(original)] != [m[0].lower() for m in qualifiers.finditer(replacement)]:
+            return False
+    quantities = re.compile(r"\b(?:\d+(?:[.,]\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+                            r"eleven|twelve|hundred|thousand|million|twice|once)\b", re.I)
+    return quantities.findall(original.casefold()) == quantities.findall(replacement.casefold())
 
 def valid_replacements(source, response, spans):
     targets={f"P{i+1}": (a,b) for i,(a,b) in enumerate(spans)}

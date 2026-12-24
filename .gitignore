@@ -23,6 +23,12 @@ datasets/
 !/scripts/datasets/*.py
 !/scripts/datasets/manifest.json
 !/scripts/datasets/README.md
+!/scripts/datasets/build_calibration/
+/scripts/datasets/build_calibration/*
+!/scripts/datasets/build_calibration/*.py
+!/scripts/datasets/build_tmas_benchmark/
+/scripts/datasets/build_tmas_benchmark/*
+!/scripts/datasets/build_tmas_benchmark/*.py
 data/
 runs/
 *.epub

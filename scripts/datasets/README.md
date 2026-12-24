@@ -75,3 +75,43 @@ Staging under `intake/` provides no training or remote loader privileges.
 Study-specific split checks and overlap review are required before export.
 An upstream HTTP failure, partial asset or failed schema check remains
 visible in the acquisition ledger.
+
+## Phase 1 · public calibration smoke
+
+Run from the project root with the host's ChatGPT subscription login. The
+calibration package lives in a subdirectory so adding reporting or checkpoint
+code does not change the Phase 0 transform identity. The approved view checks
+the frozen manifest, complete marker, output hashes and source bytes. It
+permits only official LAMP-test and English WPB evaluation pairs for this
+specific Codex smoke run. The existing general loader remains audit-only.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/harness2"
+PY=harness2/.venv/bin/python
+"$PY" -m scripts.datasets.build_calibration --dry-run
+"$PY" -m scripts.datasets.build_calibration --per-source 20 --orders both \
+    --seed 17 --max-requests 96 --resume --execute
+```
+
+The smoke sample uses one pair per connected group. LAMP rotates among three
+length bands. WPB rotates between shorter and other chosen responses within
+the inclusive 0.75–1.30 lock. Only the explicit fiction tag allowlist enters
+the smoke. The anonymous production comparison uses empty reader preferences
+and no invented scene context. All samples run both orders, even when the
+first margin is large. A reply must pass the production validator, including
+exact quote checks. Invalid replies consume budget, with at most three CLI
+attempts per order. Four threads share one SQLite reservation ledger under
+the owner-only drive. The cap counts isolated CLI invocations, not internal
+service-level operations. The model ID is pinned to gpt-6.2-sol. The CLI
+does not independently attest a backend weight revision.
+
+On quota, wait until the subscription is available, then repeat the identical
+command. In-flight and unknown attempts block restart until reconciled.
+Never erase the ledger to obtain more attempts. A changed executable version,
+request configuration or selection requires review. Reports are aggregate
+only and separate from human verification and promotion. No full calibration
+command is enabled in this phase.
+
+After a complete smoke run, use
+`"$PY" -m scripts.datasets.build_calibration.verify` to revalidate the
+80 saved replies and recompute the primary results with no model calls.

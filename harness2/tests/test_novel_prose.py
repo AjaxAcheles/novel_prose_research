@@ -117,7 +117,10 @@ class NovelProseTests(unittest.TestCase):
             "context_before": "", "context_after": "",
         }
         judge = Mock()
-        judge.call.return_value = SimpleNamespace(text='{"preference": "A", "margin": 0.9, "dimensions": {"immersion": 0, "specificity": 0, "characterization": 0, "voice": 0, "momentum": 0, "rhythm": 0}, "evidence": []}')
+        judge.model = adapter.judge_model
+        judge.call.return_value = SimpleNamespace(text=json.dumps({
+            "scores": dict.fromkeys(("immersion", "characterization", "voice", "specificity", "momentum", "rhythm"), 4),
+            "evidence": "ferry", "dimension": "specificity", "effect": "Names the vessel."}))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             adapter.spec.runs_root = root / "research"
@@ -138,7 +141,7 @@ class NovelProseTests(unittest.TestCase):
             ):
                 self.assertEqual(run_sweep(argv), 0)
                 first_calls = judge.call.call_count
-                self.assertIn(first_calls, (1, 2))
+                self.assertEqual(first_calls, 4)
                 self.assertEqual(run_sweep(argv), 0)
             adapter.execute_recipe.assert_called_once()
             self.assertEqual(adapter.execute_recipe.call_args.args[0], task)

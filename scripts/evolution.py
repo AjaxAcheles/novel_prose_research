@@ -648,7 +648,7 @@ def _run_result(adapter, candidate, spec, task, path, timeout, *, model=None, di
         raise RuntimeError("Unavailable outside bounded development panel")
     if path.exists():
         saved = read_json(path)
-        if bounded and saved.get("sampling") != SETTINGS:
+        if bounded and saved.get("sampling") != getattr(gate, "sampling", SETTINGS):
             raise ValueError("Incompatible bounded sampling")
         if saved.get("candidate_digest") and saved["candidate_digest"] != specialists._fingerprint(tree_files(candidate)):
             raise ValueError("Cached rollout candidate changed")
@@ -687,7 +687,7 @@ def _run_result(adapter, candidate, spec, task, path, timeout, *, model=None, di
             if task not in gate.requests:
                 # Never dispatch controls. Echo only the source for local recovery.
                 import re
-                return "\n".join(f"[{k}] {v}" for k,v in re.findall(r"\[(P\d+)\](.*?)\[/\1\]",prompt,re.S))
+                return "\n".join(f"[{k}] {v}" for k,v in re.findall(r"\[(P\d+)\]([^\[\]]+)\[/\1\]",prompt))
             answer = gate.complete(task, prompt, system, options, audit, timeout)
             if paired_calls is not None:
                 paired_calls[pair_key] = answer
@@ -750,7 +750,7 @@ def _run_result(adapter, candidate, spec, task, path, timeout, *, model=None, di
     result = execute_candidate(candidate, adapter.inputs(task), budget=budget, complete=complete,
                                require_edits=bool(spec.get("edit_policy")), **checks)
     if bounded:
-        result["sampling"] = dict(SETTINGS)
+        result["sampling"] = dict(getattr(gate, "sampling", SETTINGS))
         if task not in gate.requests:
             result["control_writer_withheld"] = True
     elif budget:
@@ -781,6 +781,7 @@ def _run_result(adapter, candidate, spec, task, path, timeout, *, model=None, di
 
 def evaluate_tasks(adapter, root, key, candidate, spec, tasks, snapshot, champion, *, gold, timeout,
                    screen_noop=False):
+    from scripts.wqrm_shadow import observe
     branch = root / key
     run_id = f"{root.parent.name}/{root.name}/{key}"
 
@@ -842,11 +843,15 @@ def evaluate_tasks(adapter, root, key, candidate, spec, tasks, snapshot, champio
         # Full-corpus rejection must not overwrite reusable mini-dev judge records.
         folder = branch / "evaluations" if screen_noop else branch / "rejected-evaluations" / stage
         for row in rows:
+            observe(row, adapter.scene(row["task"]))
             write_json(folder / (row["task"] + ".json"), row)
         return rows
 
     judge = CodexJudge(adapter.judge_model, audit=root / "judge_audit" / str(snapshot.get("retry", 0)),
                        timeout=timeout)
+    from scripts.evaluate_prose import bind_ratings
+    from scripts.run_prose import evaluation_identity
+    identity = snapshot.get("evaluation_identity") or evaluation_identity(adapter)
     rows = []
     if staged and len(qualifying) == 1:
         tasks = [qualifying[0], *(task for task in tasks if task != qualifying[0])]
@@ -854,6 +859,7 @@ def evaluate_tasks(adapter, root, key, candidate, spec, tasks, snapshot, champio
         path = branch / "evaluations" / (task + ".json")
         scene = adapter.scene(task)
         seed = f"{run_id}:{task}"
+        bind_ratings(judge, root.parent / "ratings" / task.split("/")[0], identity)
         calibration = snapshot["calibration"]
         cached = read_json(path) if path.exists() else None
         if staged and len(qualifying) == 1 and rows and not rows[0]["judge"].get("comparisons", {}).get("draft", {}).get("material_win"):
@@ -909,6 +915,7 @@ def evaluate_tasks(adapter, root, key, candidate, spec, tasks, snapshot, champio
         row["judge_model"] = adapter.judge_model
         row["scope"] = "scene" if spec["family"] == "full-scene" else spec["family"]
         row["diversity"] = diversity
+        observe(row, scene, pair_results.get(task))
         write_json(path, row)
         rows.append(row)
     return rows

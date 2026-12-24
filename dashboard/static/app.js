@@ -225,7 +225,7 @@ function renderOverview(data) {
 }
 
 function filteredRounds() {
-  const scope = byId("chart-scope")?.value || "grounded-craft-v3";
+  const scope = byId("chart-scope")?.value || "independent-x2-v4";
   if (scope === "all") return roundData;
   if (scope === "current") {
     const activeRun = lastOverview?.current?.run_id;
@@ -306,14 +306,16 @@ function selectPoint(point) {
 
 function renderChart() {
   const target = byId("chart");
-  const scope = byId("chart-scope")?.value || "grounded-craft-v3";
-  byId("chart-scale").textContent = scope === "grounded-craft-v3"
+  const scope = byId("chart-scope")?.value || "independent-x2-v4";
+  byId("chart-scale").textContent = scope === "independent-x2-v4"
+    ? "Raw weighted Δ on the 1–7 scale · ±0.35 tie band · failed gates score −1"
+    : scope === "grounded-craft-v3"
     ? "Signed delta scale · 0.00 = tie/abstention · >0 = literary improvement · <0 = failure/penalty"
     : scope === "legacy"
       ? "Legacy pre-redesign rubric (0–1 composite scale, not comparable to grounded-craft-v3)"
       : scope === "current"
         ? "Filtered to active run namespace"
-        : "Warning: mixes legacy (0–1) and grounded-craft-v3 (signed delta) rubrics";
+        : "Warning: mixes incompatible scoring scales";
   if (!roundData.length) return;
   const scopedRounds = filteredRounds();
   const points = scorePoints(scopedRounds);
@@ -321,7 +323,7 @@ function renderChart() {
   if (!points.length) {
     target.replaceChildren(element("p",
       scope === "current"
-        ? "No finalized scores for the active run yet (round still in progress). Switch scope to see prior grounded-craft-v3 rounds."
+        ? "No finalized scores for the active run yet (round still in progress). Switch scope to see prior rounds."
         : "No scored outcomes in this scope yet.",
       "empty"));
     byId("chart-detail").textContent = "Select a point to inspect its candidate and gates.";
