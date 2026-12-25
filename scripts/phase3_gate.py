@@ -20,16 +20,24 @@ SETTINGS = {"model": MODEL, "temperature": .9, "strategy": "few-shot-recast-v1"}
 SELECTIONS = ("baseline", "broad", "long")
 
 
-def approved_requests(adapter, tasks):
+def approved_requests(adapter, tasks, *, revision=False):
     allowed = prose_experience._allowed_tasks(adapter)
     requests = {}
     for task in tasks:
         if task not in allowed:
             continue
-        draft = adapter.scene(task)["ai_draft"]
+        if revision:
+            from scripts.provisional_seed import revision as template
+            from scripts.revision_runner import inputs_for
+            inputs = inputs_for(adapter, task)
+        else:
+            draft = adapter.scene(task)["ai_draft"]
         choices = {}
-        for selection in SELECTIONS:
-            _, prompt, count = make_request(draft, selection)
+        for selection in (template.SELECTIONS if revision else SELECTIONS):
+            if revision:
+                _, prompt, count = template.request(**inputs, selection=selection)
+            else:
+                _, prompt, count = make_request(draft, selection)
             if prompt:
                 choices.setdefault(providers.fingerprint(["", prompt]), (prompt, count, selection))
         requests[task] = choices
@@ -46,22 +54,29 @@ def verify_parity(requests, panel, manifest):
 
 
 class Gate:
-    def __init__(self, requests, panel):
+    def __init__(self, requests, panel, *, revision=False, allowance=None):
         self.requests = requests
         self.panel = frozenset(panel)
-        self.remaining = 100
+        self.revision = revision
+        self.remaining = (0 if allowance is None else allowance) if revision else 100
+        if type(self.remaining) is not int or self.remaining < 0:
+            raise ValueError("Invalid writer allowance")
 
     def complete(self, task, prompt, system, options, audit, timeout):
         key = providers.fingerprint([system, prompt])
         choice = self.requests.get(task, {}).get(key)
-        if (not task.startswith("dev/") or not choice or system or options.get("temperature") != .9
+        if (task not in self.panel or not task.startswith("dev/") or not choice or system or options.get("temperature") != .9
                 or options.get("target_words") != choice[1] or options.get("response_format") != "plain"):
             raise ValueError("Unsupported bounded recast request")
+        if self.revision:
+            from scripts.provisional_seed.revision import VERSION
+            if not prompt.startswith(VERSION+"\n") or prompt != choice[0]:
+                raise ValueError("Invalid revision template")
         if self.remaining <= 0:
             raise RuntimeError("Bounded writer limit exhausted")
         self.remaining -= 1
         try:
-            return providers.external_complete(MODEL, choice[0], purpose="phase3-dev", target_words=choice[1],
+            return providers.external_complete(MODEL, choice[0], purpose="rewrite-dev" if self.revision else "phase3-dev", target_words=choice[1],
                                                temperature=.9, timeout=min(timeout, 180), audit=audit)
         except providers.RouteBlocked as exc:
             raise RuntimeError("Bounded writer stopped: " + str(exc)) from exc

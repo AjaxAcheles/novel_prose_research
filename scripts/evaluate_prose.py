@@ -17,7 +17,7 @@ if __package__ in (None, ""):
 from scripts.candidate_isolation import CodexJudge
 from scripts.prose_common import RUNS, ask_json, read_json, words, write_json
 from scripts.stylometrics import style_score
-from scripts.prose_reward import DIMENSIONS, craft_result, RUBRIC_VERSION, PAIRWISE_VERSION, independent_result
+from scripts.prose_reward import DIMENSIONS, craft_result, RUBRIC_VERSION, PAIRWISE_VERSION, independent_result, STORY_RUBRIC
 
 MAX_LOCAL_CPU_SECONDS = 60.0
 MAX_LLM_CALLS = 2
@@ -55,7 +55,10 @@ def constraints(scene: dict, result: dict) -> list[str]:
     return errors
 
 
-def _check_fidelity(scene, text, judge, label, *, warnings=None):
+def _check_fidelity(scene, text, judge, label, *, warnings=None, story=False):
+    if story:
+        from scripts.story_contract import check
+        return check(scene, text, judge, label)
     outline = scene.get("outline", [])
     draft = scene["ai_draft"]
 
@@ -232,7 +235,8 @@ def bind_ratings(judge, root, identity):
     return judge
 
 
-def _rating(text, judge, calibration, repeat):
+def _rating(text, judge, calibration, repeat, rubric=None):
+    rubric = rubric or RUBRIC_VERSION
     payload = {"passage": text}
     if calibration:
         payload["reader_preferences"] = calibration
@@ -246,7 +250,7 @@ def _rating(text, judge, calibration, repeat):
               + json.dumps(payload, ensure_ascii=False))
     def digest(value):
         return hashlib.sha256(value.encode()).hexdigest()
-    key = digest(json.dumps([digest(text), str(judge.model), RUBRIC_VERSION,
+    key = digest(json.dumps([digest(text), str(judge.model), rubric,
                              getattr(judge, "evaluation_identity", "standalone"), digest(prompt), repeat]))
 
     def validate(obj):
@@ -266,7 +270,7 @@ def _rating(text, judge, calibration, repeat):
     root = getattr(judge, "rating_root", None)
     if not isinstance(root, Path):
         return request()
-    path = root / RUBRIC_VERSION / (key + ".json")
+    path = root / rubric / (key + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -282,11 +286,12 @@ def _rating(text, judge, calibration, repeat):
         return rating
 
 
-def independent(scene, candidate, other, judge, label, *, calibration=""):
+def independent(scene, candidate, other, judge, label, *, calibration="", rubric=None):
+    rubric = rubric or RUBRIC_VERSION
     if " ".join(candidate.split()) == " ".join(other.split()):
         zero = dict.fromkeys(DIMENSIONS, 0)
-        return independent_result(zero, zero) | {"votes": []}
-    ratings = [[_rating(text, judge, calibration, i) for i in range(2)] for text in (candidate, other)]
+        return independent_result(zero, zero) | {"votes": [], "rubric": rubric}
+    ratings = [[_rating(text, judge, calibration, i, rubric) for i in range(2)] for text in (candidate, other)]
     means = [{k: sum(r["scores"][k] for r in pair) / len(pair) for k in DIMENSIONS} for pair in ratings]
     # Preserve span attribution for specialists. Only a quote explicitly tied to
     # a candidate axis is eligible. No paired quote or order vote is inferred.
@@ -295,7 +300,7 @@ def independent(scene, candidate, other, judge, label, *, calibration=""):
         diff = independent_result(a["scores"], b["scores"])
         votes.append({"candidate_side": "A", "dimensions": diff["craft"], "candidate_score": diff["score"],
                       "evidence": [{"dimension": a["dimension"], "A": a["evidence"], "effect": a["effect"]}]})
-    return independent_result(*means) | {"votes": votes, "candidate_mean": means[0], "reference_mean": means[1]}
+    return independent_result(*means) | {"rubric": rubric, "votes": votes, "candidate_mean": means[0], "reference_mean": means[1]}
 
 
 def _composite(fidelity, style, comparisons, calls):
@@ -321,8 +326,27 @@ def add_gold(scene, result, verdict, judge, *, label, seed, calibration=""):
 
 
 def evaluate(scene, result, champion, judge, *, label, seed, calibration="", include_gold=True,
-             reference_profile="expanded", always_swap=False) -> dict:
+             reference_profile="expanded", always_swap=False, story=False, repair_only=False) -> dict:
     errors = constraints(scene, result)
+    if story:
+        from scripts.story_contract import projection
+        scene = projection(scene)
+        verdict = dict(rubric=STORY_RUBRIC, quality_delta=None, composite=None, comparisons={})
+        if errors:
+            return verdict | dict(gate="constraints", errors=errors)
+        text = result["rewritten_text"]
+        audit = _check_fidelity(scene, text, judge, label + "-story", story=True)
+        verdict.update(gate=audit["gate"], story_audit=audit)
+        if audit["gate"] != "passed":
+            return verdict
+        if repair_only:
+            return verdict | dict(gate="repair_only")
+        if " ".join(text.split()) == " ".join(scene["ai_draft"].split()):
+            return verdict | dict(abstained=True, quality_delta=0., composite=0.)
+        comparison = independent(scene, text, scene["ai_draft"], judge, label, calibration=calibration,
+                                 rubric=STORY_RUBRIC)
+        return verdict | dict(comparisons={"draft": comparison}, quality_delta=comparison["delta"],
+                              composite=comparison["delta"], abstained=False)
     if errors:
         return {"rubric": RUBRIC_VERSION, "gate": "constraints", "errors": errors, "composite": None}
     text = result["rewritten_text"]

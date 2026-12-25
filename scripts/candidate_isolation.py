@@ -223,8 +223,12 @@ def _verify_splices(draft, message, accepted, *, edit_policy="semantic"):
     reconstructed.append(draft[cursor:])
     if "".join(reconstructed) != message["text"]:
         raise ValueError("Applied edits do not reproduce the scene")
-    if edit_policy == "legacy":
-        check = select_edits(draft, edits, policy="legacy")
+    if edit_policy == "revision":
+        old, new = len(_WORD.findall(draft)), len(_WORD.findall(message["text"]))
+        if not .75 * old <= new <= min(2500, 1.30 * old):
+            raise ValueError("Invalid combined revision length")
+    if edit_policy in ("legacy", "revision"):
+        check = select_edits(draft, edits, policy=edit_policy)
         if check["rewritten_text"] != message["text"] or check["edit_stats"]["accepted"] != accepted:
             raise ValueError("Applied edits do not reproduce a valid scene")
     else:
@@ -355,6 +359,11 @@ def execute_candidate(candidate, scene_input, *, budget, complete, require_edits
     """Run a worker with no network or corpus mounts. Meter model calls in the parent."""
     if type(budget) is not int or not 0 <= budget <= MAX_LLM_CALLS:
         raise ValueError("Candidate budget must be an integer from zero to two")
+    revision = edit_policy == "revision"
+    if revision:
+        from scripts.story_contract import projection
+        if projection(scene_input) != scene_input or not verify_splices or not require_edits:
+            raise ValueError("Invalid revision projection or splice policy")
     calls = 0
     exceeded = False
     error = ""
@@ -400,7 +409,7 @@ def execute_candidate(candidate, scene_input, *, budget, complete, require_edits
                     continue
 
         try:
-            send({"scene": scene_input, "budget": budget})
+            send({"scene": scene_input, "budget": budget, "revision": revision})
             buffer = bytearray()
             with selectors.DefaultSelector() as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)

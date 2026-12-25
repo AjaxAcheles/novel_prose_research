@@ -23,26 +23,63 @@ class ChargeReported(Exception):
     """Fatal across all cells, including streamed responses."""
 
 
-def check_cost(data):
-    for section in (data, data.get("usage") or {}, data.get("billing") or {}):
-        for key in ("cost", "total_cost", "cost_usd", "total_cost_usd"):
-            value = section.get(key)
-            if value is not None:
-                from decimal import Decimal, InvalidOperation
-                try:
-                    if Decimal(str(value)) == 0:
-                        continue
-                except InvalidOperation:
-                    pass
-                raise ChargeReported("Provider reported nonzero or invalid cost. Stop all dispatch.")
+def check_cost(data, *, nvidia=False):
+    """Missing billing information is unknown. A charge aborts the entire run."""
+    from decimal import Decimal, InvalidOperation
+    seen = False
+
+    def visit(value, billing=False):
+        nonlocal seen
+        if billing and isinstance(value, (dict, list)) and not value:
+            raise ChargeReported("Invalid empty billing value")
+        if isinstance(value, dict):
+            for name, part in value.items():
+                key = name.lower()
+                if nvidia and key in ("provider", "upstream_provider") and part and str(part).lower() != "nvidia":
+                    raise RouteBlocked("Unexpected upstream provider")
+                visit(part, billing or "cost" in key or "charge" in key
+                      or key in ("price", "amount_billed", "amount_due", "billed_amount"))
+        elif isinstance(value, list):
+            for item in value:
+                visit(item, billing)
+        elif billing:
+            try:
+                if not isinstance(value, bool) and Decimal(str(value)).is_zero():
+                    seen = True
+                    return
+            except InvalidOperation:
+                pass
+            raise ChargeReported("Provider reported nonzero or invalid cost. Stop all dispatch.")
+    visit(data)
+    return seen
 
 
-def verify_lightning():
+def lightning_offer(page):
+    """Bind the explicit prototype offer, excluding unrelated dynamic markup."""
+    import re
+    model = LIGHTNING.split("/", 1)[1]
+    endpoint = "https://integrate.api.nvidia.com/v1"
+    html = page.decode("utf-8", errors="replace")
+    offer = "Start building with a free API endpoint."
+    if (not re.search(r'id="build-prototype-heading">Prototype</h2>\s*<span [^>]*>'
+                      + re.escape(offer) + r'</span>', html)
+            or ">Free Endpoint</" not in html
+            or not re.search(re.escape(endpoint) + r'(?![a-zA-Z0-9_.-])', html)
+            or not re.search(r'(?<![\w/-])' + re.escape(model) + r'(?![\w.-])', html)
+            or re.search(r'paid (?:API )?endpoint|no longer free|free endpoint (?:unavailable|disabled)|'
+                         r'\$[0-9.]+\s*(?:/|per )\s*(?:[0-9KM.]+\s*)?tokens?', html, re.I)):
+        raise RouteBlocked("Missing or conflicting free prototype disclosure")
+    return fingerprint([FREE_PAGE, model, endpoint, "Prototype", offer, "Free Endpoint"])
+
+
+def verify_lightning(*, disclosure=False):
     with build_opener(ProxyHandler({}), NoRedirect()).open(FREE_PAGE, timeout=45) as response:
         page = response.read(2000000)
     if not all(part in page for part in (b"free API endpoint", b"integrate.api.nvidia.com",
                                          LIGHTNING.split("/", 1)[1].encode())):
         raise RouteBlocked("No current free model-specific endpoint evidence")
+    if disclosure:
+        return lightning_offer(page), hashlib.sha256(page).hexdigest()
     return hashlib.sha256(page).hexdigest()
 
 
@@ -60,21 +97,32 @@ def fingerprint(value):
 
 
 def route_for(model, purpose, payload_hash):
+    if not model.startswith(("nvidia/", "cline/")):
+        raise RouteBlocked("Unknown external provider")
     path = os.environ.get("NOVEL_PROSE_VERIFIED_ROUTES")
     if not path:
         raise RouteBlocked("No verified external route evidence")
     route = read_json(Path(path)).get(model)
     if not route:
         raise RouteBlocked("Model route has no verification")
-    if purpose not in ("pilot", "phase3-dev", "regular-dev", "benchmark-draft", "prompt-experiment"):
+    if purpose not in ("pilot", "phase3-dev", "rewrite-dev", "regular-dev", "benchmark-draft", "prompt-experiment"):
         raise RouteBlocked("External API is restricted to story writing")
     if route.get("zero_cost") is not True or not (route.get("training_retention_accepted") is True or
             (route.get("no_training") is True and route.get("retention_verified") is True)):
         raise RouteBlocked("Free access or content terms unverified")
     if not all(route.get(k) for k in ("terms", "retention", "upstream", "revision", "verified_at", "expires_at")):
         raise RouteBlocked("Incomplete route evidence")
-    if datetime.fromisoformat(route["expires_at"]) <= datetime.now(timezone.utc):
-        raise RouteBlocked("Route evidence expired")
+    try:
+        start = datetime.fromisoformat(route["verified_at"])
+        end = datetime.fromisoformat(route["expires_at"])
+        if start.tzinfo is None and purpose != "rewrite-dev":
+            start = start.replace(tzinfo=timezone.utc)
+        if not start <= datetime.now(timezone.utc) < end:
+            raise RouteBlocked("Stale or future route evidence")
+    except (TypeError, ValueError) as exc:
+        raise RouteBlocked("Invalid or expired route timestamps") from exc
+    if not all(isinstance(route.get(k), list) for k in ("purposes", "approved_payloads")):
+        raise RouteBlocked("Expected explicit purpose and payload lists")
     if purpose not in route.get("purposes", []) or payload_hash not in route.get("approved_payloads", []):
         raise RouteBlocked("Payload or purpose lacks external permission")
     if model.startswith("nvidia/") and route["endpoint"] != "https://integrate.api.nvidia.com/v1/chat/completions":
@@ -84,21 +132,32 @@ def route_for(model, purpose, payload_hash):
         raise RouteBlocked("External endpoint must be an approved HTTPS API")
     if model.startswith("cline/") and not route.get("model_id", "").endswith(":free"):
         raise RouteBlocked("Cline free model ID is required")
-    if model.startswith("cline/") and (not endpoint.hostname or
-            not (endpoint.hostname == "cline.bot" or endpoint.hostname.endswith(".cline.bot"))):
+    if model.startswith("cline/") and route["endpoint"] != "https://api.cline.bot/api/v1/chat/completions":
         raise RouteBlocked("Unexpected Cline endpoint")
     return route
 
 
-def external_complete(model, prompt, *, purpose, system="", target_words, timeout=90, audit=None, temperature=.4):
+def external_complete(model, prompt, *, purpose, system="", target_words, timeout=90, audit=None, temperature=.4, before_send=None):
     temperature = local_rewriter.validate_temperature(temperature)
     payload_hash = fingerprint([system, prompt])
     route = route_for(model, purpose, payload_hash)
     if route.get("model_id") != model.split("/", 1)[-1]:
         raise RouteBlocked("Model ID mismatch")
-    if purpose == "phase3-dev" and (model != LIGHTNING or temperature != .9 or system
+    if purpose in ("phase3-dev", "rewrite-dev") and (model != LIGHTNING or temperature != .9 or system
             or not route.get("pricing_page_sha256") or route.get("terms") != FREE_PAGE):
         raise RouteBlocked("Invalid bounded writer configuration")
+    if purpose == "rewrite-dev":
+        from scripts.provisional_seed.revision import VERSION
+        if (not prompt.startswith(VERSION+"\n") or route.get("key_env") != "NVIDIA_API_KEY" or route["upstream"] != "nvidia"):
+            raise RouteBlocked("Free route evidence changed")
+        if "offer_digest" in route:
+            offer, second_hash = verify_lightning(disclosure=True)
+            if route["offer_digest"] != offer:
+                raise RouteBlocked("Free prototype offer changed")
+            if audit:
+                write_json(audit.with_name("recheck.json"), dict(offer_digest=offer, pricing_page_sha256=second_hash))
+        elif route["pricing_page_sha256"] != verify_lightning():
+            raise RouteBlocked("Free route evidence changed")
     key = os.environ.get(route["key_env"])
     if not key:
         raise RouteBlocked("Provider credential unavailable")
@@ -125,13 +184,15 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
     request = Request(route["endpoint"], data=json.dumps(body).encode(),
                       headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
                                "Accept": "text/event-stream", **({"X-Response-Format": "openai"} if model.startswith("cline/") else {})})
+    if before_send is not None:
+        before_send()
     started = time.monotonic()
     try:
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=timeout) as response:
             if "text/event-stream" in response.headers.get("Content-Type", ""):
                 pieces = []
                 finish = None
-                matched = False
+                matched = billed = False
                 for raw in response:
                     if time.monotonic() - started > timeout:
                         raise RouteBlocked("External writer exceeded wall-clock deadline")
@@ -141,12 +202,16 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
                     if data == b"[DONE]":
                         break
                     chunk = json.loads(data)
-                    check_cost(chunk)
+                    billed |= check_cost(chunk, nvidia=model.startswith("nvidia/"))
+                    if chunk.get("error"):
+                        raise RouteBlocked("Provider stream failed")
                     if chunk.get("model"):
                         if chunk["model"] != route["model_id"]:
                             raise RouteBlocked("Provider model changed")
                         matched = True
                     for choice in chunk.get("choices", []):
+                        if finish or choice.get("index", 0) != 0:
+                            raise RouteBlocked("Unexpected extra completion")
                         content = choice.get("delta", {}).get("content")
                         if isinstance(content, str):
                             pieces.append(content)
@@ -155,23 +220,25 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
                 if audit is not None:
                     write_json(audit, {"model": route["model_id"], "purpose": purpose, "stream": True,
                                        "temperature": temperature, "max_tokens": body["max_tokens"], "finish_reason": finish,
-                                       "matched_model": matched, "characters": len(answer)})
+                                       "matched_model": matched, "characters": len(answer),
+                                       "cost_status": "reported_zero" if billed else "unknown"})
                 if not matched or finish != "stop" or not answer.strip():
                     raise RouteBlocked(f"Incomplete writer response (finish={finish!r}, characters={len(answer)}, matched_model={matched})")
                 return answer
             result = json.load(response)
-        check_cost(result)
+        billed = check_cost(result, nvidia=model.startswith("nvidia/"))
+        if result.get("error") or len(result.get("choices", [])) != 1:
+            raise RouteBlocked("Invalid completion count")
         if result.get("model") != route["model_id"]:
             raise RouteBlocked("Provider model changed")
         if audit is not None:
             usage = result.get("usage") or {}
             write_json(audit, {"model": result.get("model"), "purpose": purpose, "stream": body["stream"],
                                "temperature": temperature, "max_tokens": body["max_tokens"], "reasoning": body.get("reasoning"),
+                               "cost_status": "reported_zero" if billed else "unknown",
                                "cost": usage.get("cost"), "completion_tokens": usage.get("completion_tokens"),
                                "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
                                "finish_reason": (result.get("choices") or [{}])[0].get("finish_reason")})
-        if model.startswith("cline/") and result.get("usage", {}).get("cost") not in (None, 0):
-            raise RouteBlocked("Provider reported nonzero cost; stop route")
         choice = result["choices"][0]
         answer = choice["message"]["content"]
         if choice["finish_reason"] != "stop" or not isinstance(answer, str) or not answer.strip():

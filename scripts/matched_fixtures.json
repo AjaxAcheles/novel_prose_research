@@ -1,0 +1,37 @@
+[
+  {
+    "target": "She realizes she left the book on the counter when she opened the window.",
+    "reply": "Opening the window, she realizes that the book stayed behind on the counter.",
+    "rest": "A moth kept beating against the screen. The curtains barely stirred. Down in the yard a dog barked twice and fell quiet.",
+    "before": "The room was stifling.",
+    "outline": ["She remembers where she left the book."]
+  },
+  {
+    "target": "Jon notices the paint curling away from the old boards above his narrow bunk.",
+    "reply": "Jon notices loose curls of paint peeling from the old boards overhead, above his narrow bunk.",
+    "rest": "He took off his boots. The ship rose. His boots slid to the wall. He waited for them to slide back."
+  },
+  {
+    "target": "Lena explains that the last ferry will leave the island at precisely six tonight.",
+    "reply": "Lena explains that the last ferry will leave the island at precisely six tonight.",
+    "rest": "A boy leaned over the rail. A second boy held his belt. The coins fell through the green water like handfuls of light.",
+    "before": "The boys had asked about the crossing."
+  },
+  {
+    "target": "Sam remembers that the brass compass is still in the pocket of his winter coat.",
+    "reply": "Sam remembers tucking the brass compass into his brother's leather satchel at dawn.",
+    "rest": "His palms were damp. A line of frost marked the window. He drew a finger through it, and a drop of water ran down his wrist.",
+    "outline": "The compass is still in the pocket of his winter coat.",
+    "loss": "possession"
+  },
+  {
+    "target": "I notice the red scarf tied around the lowest branch of the pear tree.",
+    "reply": "On the pear tree's bottom branch I notice a knot of red cloth, the scarf.",
+    "rest": "The orchard lay below the house. A rough stone wall divided it from the road. It was a long walk to the gate. Grass grew through the cracks in the steps. A blackbird hopped out of the ditch and stood with its head cocked. The ground was wet under the hedge. My shoes were soaked already. From the other side of the road came the sound of a cart. I stepped back into the shadow of the wall. The wheels rattled over the stones. The driver whistled through his teeth. A small dog trotted behind him, its nose close to the mud. I stood there until the sound died away. In the field beyond the gate a mare lifted her head. She went back to grazing. Somewhere behind me the door of the house clicked shut. I turned to look up the hill."
+  },
+  {
+    "target": "At dusk the sea turned the color of pewter.",
+    "rest": "A light went on in the lighthouse. Along the lower path the last of the fishermen made their way home. Nobody spoke.",
+    "control": true
+  }
+]

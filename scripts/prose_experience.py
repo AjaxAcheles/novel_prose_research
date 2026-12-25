@@ -17,10 +17,11 @@ from harness2.core.library import has_experience
 from harness2.core.proposer import ProposerError
 from scripts.candidate_isolation import codex_isolated
 from scripts.prose_common import RUNS, read_json, write_atomic
+from scripts.prose_reward import STORY_RUBRIC
 
 VERDICTS = {"helped", "hurt", "no observed effect", "confounded"}
 GATES = {"passed", "fidelity", "fidelity_uncertain", "constraints", "diversity",
-         "skipped", "unjudged", "noop", "failed"}
+         "skipped", "unjudged", "noop", "failed", "repair_only", "control_unavailable", "input_conflict"}
 FAMILIES = {"algorithmic", "classifier", "local-model", "hybrid", "prompt",
             "full-scene", "narrative-plan", "voice-context", "competing"}
 SAFE_IDENTIFIERS = set("def return if else for in import from as with try except raise class True False None "
@@ -40,6 +41,10 @@ def _file_hash(path):
 
 def _allowed_tasks(adapter):
     """Current frozen catalog is authoritative even for legacy records."""
+    if getattr(adapter, "rewrite_research", False) is True:
+        return {t for t in adapter.catalog() if t.startswith("dev/")
+                and not adapter._scenes[t]["unavailable"]
+                and t in getattr(adapter, "exploration", ())}
     manifest = getattr(adapter, "derived", None)
     controls = set(manifest.get("human_controls", [])) if isinstance(manifest, dict) else set()
     allowed = set()
@@ -83,11 +88,11 @@ def _row_observation(row):
         if type(value) in (int, float) and 0 <= value <= 1:
             item[key] = round(value, 5)
     delta = verdict.get("quality_delta")
-    limit = 6 if verdict.get("rubric") == "independent-x2-v4" else 1
+    limit = 6 if verdict.get("rubric") in ("independent-x2-v4", STORY_RUBRIC) else 1
     if type(delta) in (int, float) and -limit <= delta <= limit and gate == "passed":
         item["quality_delta"] = delta
         if limit == 6:
-            item["rubric"] = "independent-x2-v4"
+            item["rubric"] = verdict["rubric"]
             comparison = (verdict.get("comparisons") or {}).get("draft") or {}
             decision = comparison.get("decision")
             if decision in ("candidate", "other", "Tie"):
@@ -150,8 +155,12 @@ def build_dev_evidence(adapter, round_root):
     for path in paths:
         if path.is_symlink():
             continue
+        if getattr(adapter, "rewrite_research", False) is True and "dev/" + path.stem not in allowed:
+            continue
         row = read_json(path)
         task = row.get("task")
+        if getattr(adapter, "rewrite_research", False) is True and task != "dev/" + path.stem:
+            continue
         if task not in allowed or row.get("human_control") or row.get("quality_tier") == "strong":
             continue
         # Derive grouping from known folder structure, never from candidate-supplied labels.
@@ -228,6 +237,10 @@ def _render(records):
     lines = ["# Research experience", "", "Development-only procedural lessons. Opaque citations resolve in the host metadata.", ""]
     seen = set()
     for record in records:
+        if record.get("kind") == "diagnostic-v1":
+            public = observation(record)
+            lines.extend(["## Reused development observations", public["summary"],
+                          public["uncertainty"], "Evidence " + public["id"], ""])
         for lesson in record.get("lessons", []):
             key = (lesson["cue"], lesson["lesson"])
             if key in seen:
@@ -257,6 +270,9 @@ def _store_record(store, record):
             records[records.index(current)] = record
         elif current != record:
             return current
+        elif record.get("kind") == "diagnostic-v1" and (store / "EXPERIENCE.md").exists():
+            if (store / "EXPERIENCE.md").read_text() == _render(records):
+                return current
         write_atomic(store / "experience.jsonl", "".join(json.dumps(r, sort_keys=True)+"\n" for r in records))
         write_atomic(store / "EXPERIENCE.md", _render(records))
         return record
@@ -311,13 +327,20 @@ def prepare_reflection(adapter, round_root, store=None):
     """Persist allowlisted evidence before a completed round's Codex call."""
     store = Path(store or adapter.spec.runs_root)
     citations = build_dev_evidence(adapter, round_root)
-    return _store_record(store, _record(round_root, citations, _deterministic_lessons(citations), status="pending"))
+    record = _record(round_root, citations, _deterministic_lessons(citations), status="pending")
+    if getattr(adapter, "rewrite_research", False) is True:
+        record["id"] = digest([record["id"], digest(citations)])
+        record["counts"] = dict(Counter(c["observation"]["gate"] for c in citations
+                                       if "gate" in c["observation"]))
+    return _store_record(store, record)
 
 
-def reflect_round(adapter, round_root, store=None, *, timeout=120, reflector=None):
+def reflect_round(adapter, round_root, store=None, *, timeout=120, reflector=None, pending=None):
     """Reflect even if a round produced no eligible candidate; pending work is retryable."""
     store = Path(store or adapter.spec.runs_root)
-    pending = prepare_reflection(adapter, round_root, store)
+    pending = pending or prepare_reflection(adapter, round_root, store)
+    if getattr(adapter, "rewrite_research", False) is True and reflector is None:
+        return pending  # Offline campaigns have no dispatch authority.
     if pending["status"] == "complete":
         return pending
     citations = pending["citations"]
@@ -352,8 +375,55 @@ def reflect_round(adapter, round_root, store=None, *, timeout=120, reflector=Non
     return _store_record(store, record)
 
 
+def pending_reflections(adapter, store, *, reflector=None):
+    """The locked experience store is also the durable queue. Drain oldest first."""
+    store = Path(store)
+    with (store / ".queue.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        jobs = [r for r in _read_records(store) if r.get("kind") == "round"
+                and r["status"] == "pending"]
+        if reflector is not None:
+            for job in jobs:
+                result = reflect_round(adapter, job["source"], store, reflector=reflector, pending=job)
+                if result["status"] != "complete":
+                    break
+        return [r["id"] for r in _read_records(store) if r["status"] == "pending"]
+
+
+def observation(record):
+    """Render only verified integers and host-authored language, never raw labels."""
+    data = record["diagnostic"]
+    c = data["counts"]
+    if (digest(data) != record["id"] or any(type(n) is not int or n < 0 for n in c.values())
+            or c["exact"] + c["copied_neighbors"] != c["spans"]):
+        raise ValueError("Invalid diagnostic observation")
+    return {"id": record["id"][:20], "version": 1,
+            "applicability": "Reused development passages, connected rewriting, Lightning at 0.9",
+            "summary": (f'Of {c["replays"]} original replies, {c["missing_close"]} lacked a closing tag. '
+                        f'The {c["replays"]} validator replays added no writer responses. '
+                        f'Fidelity rejected {c["fidelity_rejected"]} of {c["judgments"]} selected rewrites. '
+                        f'In the later screen all {c["spans"]} spans copied source text. '
+                        f'{c["exact"]} echoed the target and {c["copied_neighbors"]} included neighbors.'),
+            "uncertainty": "Selected cases and overlapping flags do not establish cause or literary improvement."}
+
+
+def import_diagnostics(adapter, store):
+    from scripts.research_diagnostics import read_history
+    if getattr(adapter, "rewrite_research", False) is not True:
+        raise ValueError("Use an isolated development campaign")
+    if store is None or Path(store).resolve() == (adapter.root / "runs/novel_prose").resolve():
+        raise ValueError("A separate campaign store is required")
+    data = read_history(adapter, _allowed_tasks(adapter))
+    record = dict(id=digest(data), schema_version=1, kind="diagnostic-v1", status="complete",
+                  diagnostic=data, citations=[], lessons=[])
+    observation(record)
+    return _store_record(store, record)
+
+
 def backfill(adapter, store=None):
     """One deterministic pass across every historical namespace, including partial rounds."""
+    if getattr(adapter, "rewrite_research", False) is True:
+        return import_diagnostics(adapter, store)
     store = Path(store or adapter.spec.runs_root)
     for run in sorted(Path(adapter.spec.runs_root).glob("cx-*")):
         if not run.is_dir():
@@ -521,6 +591,9 @@ def freeze_experience(snapshot, store, families):
     if "experience" in snapshot:
         return
     records = _read_records(Path(store))
+    observations = [observation(r) for r in records if r.get("kind") == "diagnostic-v1"]
+    if observations:
+        snapshot["observations"] = observations[-1:]
     snapshot["experience"] = retrieve(store, records=records)  # Cross-family composer
     snapshot["experience_by_family"] = {
         family: retrieve(store, family=family, records=records) for family in sorted(set(families))

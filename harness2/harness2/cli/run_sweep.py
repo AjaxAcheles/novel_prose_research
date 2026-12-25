@@ -70,6 +70,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print the stream order, the namespaces and the split's domains, then "
         "exit — no rollouts, no sessions, nothing written",
     )
+    g.add_argument("--rewrite-research", action="store_true", help="offline dev-only rewrite rehearsal")
+    g.add_argument("--live-matched", action="store_true", help="one manifest-bound development screen")
+    g.add_argument("--rehearse-matched", action="store_true", help="offline paired memory comparison")
+    g.add_argument("--verify-policy", action="store_true", help="simulate research succession with offline fixtures")
+    g.add_argument("--verify-rewriting", action="store_true", help="offline story-v5 replay with no writer or judge")
+    g.add_argument("--import-diagnostics", action="store_true", help="freeze verified offline B-series feedback")
+    g.add_argument("--campaign-id")
+    g.add_argument("--cost-manifest", type=Path)
+    g.add_argument("--resume", action="store_true")
     g.add_argument("--continuous", action="store_true", help="novel_prose only: run until stopped")
     g.add_argument("--rounds", type=int, default=1, help="novel_prose only: finite round count")
     g.add_argument("--mini-dev-only", action="store_true", help="novel_prose only: screen six scenes and finish")
@@ -138,6 +147,28 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(args: argparse.Namespace) -> int:
+    if args.live_matched and (not args.rewrite_research or args.verify_policy or args.verify_rewriting
+                              or args.rehearse_matched or args.import_diagnostics or args.rounds != 1):
+        raise ValueError("--live-matched requires a single standalone rewrite screen")
+    if args.rehearse_matched and (not args.rewrite_research or args.verify_policy or args.verify_rewriting
+                                  or args.import_diagnostics or args.rounds != 1):
+        raise ValueError("--rehearse-matched requires a single standalone offline rewrite round")
+    if args.verify_policy and (not args.rewrite_research or args.import_diagnostics or args.verify_rewriting):
+        raise ValueError("--verify-policy requires standalone --rewrite-research")
+    if args.verify_rewriting and not (args.rewrite_research and args.import_diagnostics and args.rounds == 1):
+        raise ValueError("--verify-rewriting requires a single offline rewrite round with --import-diagnostics")
+    if args.rewrite_research:
+        if (args.bench != "novel_prose" or args.substrate != "cx" or args.split != "dev"
+                or args.workers != 1 or args.continuous or args.rounds < 1 or args.baseline_pilot
+                or args.mini_dev_only or args.split_file or args.only_domains or args.max_tasks is not None
+                or args.subset or args.k != 1 or args.seed is not None or args.modes != "parallel"):
+            raise ValueError("Rewrite rehearsal requires finite novel_prose cx --split dev --workers 1 without overrides")
+        from ..benchmarks.novel_prose import NovelProseAdapter
+        adapter = NovelProseAdapter(rewrite_research=True)
+        from scripts.run_prose import run_research
+        return run_research(adapter, args, [], adapter.preflight_dev())
+    if args.import_diagnostics or args.campaign_id is not None or args.cost_manifest is not None or args.resume:
+        raise ValueError("Campaign options require --rewrite-research")
     if args.k < 1 or args.workers < 1:
         raise ValueError("--k and --workers must be positive")
     modes = C.parse_modes(args.modes)

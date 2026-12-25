@@ -22,6 +22,9 @@ class ModelBridge:
 
     def complete(self, prompt, *, system="", response_format=None, target_words=None, source_span=None,
                  temperature=None):
+        if revision and (system or response_format != "plain" or temperature != .9
+                         or list(source_span or []) != [0, draft_length]):
+            raise ValueError("Unsupported revision request")
         request = {"op": "model", "prompt": prompt, "system": system}
         if temperature is not None:
             request["temperature"] = temperature
@@ -38,6 +41,13 @@ class ModelBridge:
             raise RuntimeError(reply["error"])
         return reply["text"]
 
+
+revision = request.get("revision", False)
+draft_length = len(request["scene"]["ai_draft"])
+if revision:
+    if set(request["scene"]) - {"ai_draft", "context_before", "outline"}:
+        raise ValueError("Forbidden revision input")
+    request["scene"]["revision_mode"] = True
 
 sys.path.insert(0, "/packages")
 sys.path.insert(0, "/work/sandbox/artifacts/vendor")

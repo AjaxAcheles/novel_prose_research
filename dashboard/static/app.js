@@ -133,6 +133,22 @@ function renderProcesses(procs, phase3, activity, experience, nowSec) {
     }));
   }
 
+  const trace = byId("policy-trace");
+  const policy = experience?.policy;
+  trace.hidden = !policy;
+  trace.replaceChildren();
+  if (policy) {
+    trace.append(element("strong", "Offline simulation · " + policy.active));
+    trace.append(element("p", "Per arm, up to " + policy.writer + " mock writer and " +
+      policy.judge + " mock judge calls. No live adoption."));
+    for (const item of policy.trace) {
+      trace.append(element("p", item.reason + " → " + item.selection + " · " + item.version +
+        " · target +2/5 at screening · useful base " + item.base + "/" + item.assigned +
+        " vs challenger " + item.challenger + "/" + item.assigned + " → " +
+        item.action + " (" + item.outcome + ") · remaining confirmation " + item.remaining));
+    }
+    trace.append(element("small", "Rollback version " + policy.rollback));
+  }
   const p3Box = byId("phase3-status");
   if (!phase3) {
     p3Box.replaceChildren(element("p", "No Phase 3 trial found.", "empty"));
@@ -226,7 +242,7 @@ function renderOverview(data) {
 
 function filteredRounds() {
   const scope = byId("chart-scope")?.value || "independent-x2-v4";
-  if (scope === "all") return roundData;
+  if (scope === "all") return roundData.filter(round => round.rubric !== "story-independent-x2-v5");
   if (scope === "current") {
     const activeRun = lastOverview?.current?.run_id;
     return activeRun ? roundData.filter((round) => round.run_id === activeRun) : [];
@@ -307,7 +323,9 @@ function selectPoint(point) {
 function renderChart() {
   const target = byId("chart");
   const scope = byId("chart-scope")?.value || "independent-x2-v4";
-  byId("chart-scale").textContent = scope === "independent-x2-v4"
+  byId("chart-scale").textContent = scope === "story-independent-x2-v5"
+    ? "Experimental story fidelity · raw literary Δ · ±0.35 tie band · unjudged scenes have no literary score"
+    : scope === "independent-x2-v4"
     ? "Raw weighted Δ on the 1–7 scale · ±0.35 tie band · failed gates score −1"
     : scope === "grounded-craft-v3"
     ? "Signed delta scale · 0.00 = tie/abstention · >0 = literary improvement · <0 = failure/penalty"
@@ -315,7 +333,7 @@ function renderChart() {
       ? "Legacy pre-redesign rubric (0–1 composite scale, not comparable to grounded-craft-v3)"
       : scope === "current"
         ? "Filtered to active run namespace"
-        : "Warning: mixes incompatible scoring scales";
+        : "Historical scales only · experimental v5 is shown separately";
   if (!roundData.length) return;
   const scopedRounds = filteredRounds();
   const points = scorePoints(scopedRounds);

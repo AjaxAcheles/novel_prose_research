@@ -1,4 +1,6 @@
 """Persist proposal opportunities and adapt on compatible development evidence."""
+import json
+import math
 from collections import Counter
 from statistics import mean
 
@@ -16,6 +18,8 @@ FAMILY = {**dict.fromkeys(SUPPORT, "hybrid"), "pretrained-editor": "local-model"
 def approach(family):
     if family in SPECIALTY:
         return family
+    if family == "hybrid":
+        return "routing"
     if family == "local-model":
         return "pretrained-editor"
     return next((key for key, value in FAMILY.items() if value == family), None)
@@ -52,7 +56,48 @@ def reserve(state, count):
     return result
 
 
-def record(state, slots, trials, *, verified):
+def match_key(score, *, varying="method_family"):
+    """Official comparisons vary method alone. Never wildcard an unknown condition."""
+    fields = ("task", "tier", "task_kind", "input_digest", "scope", "writer", "judge", "rubric", "role")
+    if any(not isinstance(score.get(k), str) or not score[k].strip() for k in fields):
+        return None
+    inputs, sample, budget = (score.get(k) for k in ("allowed_inputs", "sampling", "budget"))
+    if (not isinstance(inputs, list) or not inputs or any(not isinstance(k, str) or not k for k in inputs)
+            or type(budget) is not int or budget < 0 or not isinstance(sample, dict)
+            or not isinstance(sample.get("strategy"), str) or not sample["strategy"]):
+        return None
+    if (score["tier"] not in ("poor", "mediocre", "strong") or not score.get("method_family")
+            or type(score.get("calls")) is not int or not 0 <= score["calls"] <= budget):
+        return None
+    if budget:
+        temp = sample.get("temperature")
+        temps = temp if isinstance(temp, list) else [temp]
+        if (sample.get("model") != score["writer"] or not temps or
+                any(type(t) not in (int, float) or not math.isfinite(t) for t in temps)):
+            return None
+    elif sample != {"strategy": "offline"} or score["writer"] != "offline":
+        return None
+    # The host may predeclare one axis for an exploratory contrast. Official
+    # transfers always use the method-only key, independently of that declaration.
+    if varying not in ("method_family", "temperature", "strategy", "scope", "writer"):
+        raise ValueError("Unsupported comparison axis")
+    fixed = dict(sample)
+    if varying == "writer":
+        fixed.pop("model", None)
+    elif varying in ("temperature", "strategy"):
+        fixed.pop(varying, None)
+    method = None if varying == "method_family" else score["method_family"]
+    return (*(score[k] for k in fields if k != varying), tuple(sorted(inputs)),
+            json.dumps(fixed, sort_keys=True), budget, varying, method)
+
+
+def record(state, slots, trials, *, verified, research_only=False, varying="method_family"):
+    if not research_only and varying != "method_family":
+        raise ValueError("Official schedules compare methods only")
+    if research_only:
+        # Never mutate the official allocation, even if a caller supplies verified=True.
+        state = state.setdefault("exploratory_schedule", {})
+        verified = False
     plan = allocation(state)
     state["research_schedule"] = plan
     for slot, trial in zip(slots, trials, strict=True):
@@ -67,30 +112,37 @@ def record(state, slots, trials, *, verified):
             verdict = row["judge"]
             delta = verdict.get("quality_delta")
             gate = verdict["gate"]
-            if gate in ("skipped", "unjudged", "noop"):
+            if gate != "passed" or type(delta) not in (int, float) or not math.isfinite(delta):
                 delta = None
-            elif verdict["gate"] in ("fidelity", "diversity", "constraints"):
-                delta = -1
             outcomes.append({"task": row["task"], "tier": row.get("quality_tier", "mediocre"),
                              "status": "skipped" if gate == "noop" else gate,
-                             "quality_delta": delta, "reason": verdict.get("reason")})
+                             "quality_delta": delta, "reason": verdict.get("reason"),
+                             "match_key": None})
             if delta is not None:
                 scores.append({"task": row["task"], "quality": delta,
-                               "tier": row.get("quality_tier", "mediocre"),
+                               "tier": row.get("quality_tier"),
                                "win": bool(delta > 0 and row.get("quality_tier") != "strong" and verdict.get("comparisons", {}).get("draft", {}).get("material_win")),
-                               "calls": row["result"]["llm_calls"],
-                               "writer": row["result"].get("rewrite_model"),
+                               "calls": row["result"].get("llm_calls"),
+                               **{k: row.get(k) for k in ("task_kind", "input_digest", "allowed_inputs",
+                                                         "writer", "sampling", "budget", "role", "method_family")},
+                               "paired_delta": row.get("support_comparison", {}).get("paired_delta"),
                                "judge": row.get("judge_model"),
                                "rubric": verdict.get("rubric"),
                                "scope": row.get("scope")})
+                signature = match_key(scores[-1], varying=varying)
+                if signature is not None:
+                    outcomes[-1]["match_key"] = json.dumps(signature, separators=(",", ":"))
         assigned = set(trial.get("assigned_tasks", [r["task"] for r in rows if r["task"].startswith("dev/")]))
         accounted = {o["task"] for o in outcomes}
         for task in sorted(assigned - accounted):
             outcomes.append({"task": task, "tier": None, "status": "unjudged",
                              "quality_delta": None, "reason": "missing_assignment"})
-        plan["completed"].append({**slot, "status": trial["stage"], "scores": scores, "outcomes": outcomes,
+        plan["completed"].append({**slot, "varying": varying, "status": trial["stage"], "scores": scores, "outcomes": outcomes,
                                   "assigned_tasks": sorted(assigned),
-                                  "safe": bool(outcomes) and accounted == assigned and len(outcomes) == len(rows)
+                                  "safe": bool(outcomes) and accounted == assigned and len(outcomes) == len(rows) == len(assigned)
+                                  and all(o["status"] == "passed" and o["match_key"] for o in outcomes)
+                                  and all(o["tier"] != "strong" or (o["quality_delta"] is not None and o["quality_delta"] >= 0)
+                                          for o in outcomes)
                                   and all(o["quality_delta"] is not None for o in outcomes)
                                   and any(o["tier"] == "strong" and o["status"] == "passed" for o in outcomes)
                                   and not trial["metrics"].get("strong_control_losses", 0)
@@ -105,7 +157,7 @@ def record(state, slots, trials, *, verified):
     counts = dict(old)
     transfers = []
     # Only compare methods with matched tasks and a repeated, safe material win.
-    if verified:
+    if verified is True and not research_only:
         grouped = {key: [row for row in plan["completed"] if row["approach"] == key and row["safe"]]
                    for key in INITIAL if key not in SPECIALTY}
         for _ in range(2):
@@ -119,19 +171,22 @@ def record(state, slots, trials, *, verified):
                 for donor, other in grouped.items():
                     if donor == recipient or counts[donor] <= 1:
                         continue
-                    def signature(score):
-                        return (score["task"], score["writer"], score["judge"], score["rubric"], score["scope"])
                     def by_task(records):
                         groups = {}
                         for record in records:
                             for score in record["scores"]:
-                                groups.setdefault(signature(score), []).append(score["quality"])
+                                key = match_key(score)
+                                if key is not None:
+                                    groups.setdefault(key, []).append(score["quality"])
                         return {key: mean(values) for key, values in groups.items()}
                     left, right = by_task(entries), by_task(other)
                     overlap = left.keys() & right.keys()
-                    if len({key[0] for key in overlap}) < 2:
+                    wins = [(r["id"], s["task"].split("__")[0]) for r in good for s in r["scores"]
+                            if s["win"] and match_key(s) in overlap]
+                    if (len({trial for trial, _ in wins}) < 2 or len({book for _, book in wins}) < 2
+                            or not any(key[1] == "strong" for key in overlap)):
                         continue
-                    tiers = {signature(s): s["tier"] for r in entries + other for s in r["scores"]}
+                    tiers = {key: key[1] for key in overlap}
                     weights = {"poor": .5, "mediocre": .3, "strong": .2}
                     effects = {tier: mean(left[t]-right[t] for t in overlap if tiers[t]==tier)
                                for tier in weights if any(tiers[t]==tier for t in overlap)}
@@ -147,3 +202,39 @@ def record(state, slots, trials, *, verified):
     plan["history"].append({"cycle": plan["cycle"] + 1, "old": old, "new": counts,
                             "transfers": transfers, "results": plan["completed"], "verified": verified})
     plan.update(cycle=plan["cycle"] + 1, counts=counts, completed=[])
+
+
+def revision_schedule(*, slots, writer_cap):
+    """Finite exploratory options. Never spend the official allocation."""
+    if type(slots) is not int or type(writer_cap) is not int or not 0 < slots <= sum(INITIAL.values()) or writer_cap < 0:
+        raise ValueError("Explicit bounded schedule required")
+    plan = reserve({}, slots)
+    for slot in plan:
+        if slot["approach"] == "narrative-plan":
+            slot.update(approach="sentence-revision", family="prompt")
+    return dict(slots=plan, writer_cap=writer_cap, official_transfers=False)
+
+
+def retire_hypothesis(branch, hypothesis, assigned, outcomes, *, required, terminal, retry):
+    """Only the branch loses this exact experiment. Never reassign spent slots."""
+    ledger = branch.setdefault("retired", {})
+    if hypothesis in ledger:
+        return ledger[hypothesis]
+    if len(set(assigned)) != len(assigned) or not outcomes.keys() <= set(assigned) or not retry:
+        raise ValueError("Invalid opportunities")
+    if any(x in ("quota", "timeout", "unavailable", "interrupted") for x in outcomes.values()):
+        return {"reason": "paused"}
+    remaining = [k for k in assigned if k not in outcomes]
+    hits = sum(v == "useful" for v in outcomes.values())
+    if any(v in ("invalid", "duplicate") for v in outcomes.values()):
+        reason = "invalid_or_duplicate"
+    elif terminal and sum(v == terminal for v in outcomes.values()) >= 2:
+        reason = "repeated_failure"
+    elif hits + len(remaining) < required:
+        reason = "unreachable"
+    else:
+        return None
+    ledger[hypothesis] = dict(reason=reason, attempts=len(outcomes), retry=retry,
+                              counterevidence=dict(outcomes), unspent=len(remaining),
+                              skipped=[dict(task=k, status="skipped", delta=None) for k in remaining])
+    return ledger[hypothesis]

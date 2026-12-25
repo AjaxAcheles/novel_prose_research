@@ -143,6 +143,22 @@ def _conflict(source, text):
     return None
 
 
+def revision_copy(draft, start, end, text):
+    """Reject source reuse before computing an edit distance."""
+    original = draft[start:end]
+    normal = lambda s: " ".join(s.casefold().split())
+    a, b = normal(original), normal(text)
+    if a == b:
+        return "exact_echo"
+    if not b or _WORD.findall(a) == _WORD.findall(b):
+        return "formatting"
+    if len(a.split()) >= 3 and b.count(a) > 1:
+        return "cross_span_copy"
+    if b in normal(draft) or ((_windows(text) - _windows(original)) & _windows(draft)):
+        return "cross_span_copy"
+    return None
+
+
 def select_edits(ai_draft, edits, *, policy="semantic"):
     """Splice independent alternatives and preserve diagnostic provenance.
 
@@ -152,7 +168,7 @@ def select_edits(ai_draft, edits, *, policy="semantic"):
     scene judging determines literary quality and semantic fidelity.
     Set conflict to 'story' or 'voice' only for a known violation.
     """
-    if policy not in ("semantic", "legacy"):
+    if policy not in ("semantic", "legacy", "revision"):
         raise ValueError("Unknown edit policy")
     legacy = policy == "legacy"
     rejected = Counter()
@@ -191,6 +207,13 @@ def select_edits(ai_draft, edits, *, policy="semantic"):
         alternatives.append(record)
         reason = conflict or ("dialogue" if legacy and cuts_dialogue
                               else (_legacy_conflict if legacy else _conflict)(original, text))
+        if policy == "revision":
+            if not edit.get("source_id"):
+                raise ValueError("Missing revision source ID")
+            if revision_copy(ai_draft, start, end, text):
+                reason = "duplicate"
+            elif not re.search(r"""[.!?…]["'”’)]*$""", text.strip()):
+                reason = "empty"
         if anchor != source_id(ai_draft, start, end):
             reason = "alignment"
         if legacy and not reason and "voice" in flags:
@@ -221,7 +244,7 @@ def select_edits(ai_draft, edits, *, policy="semantic"):
             record.update(status="rejected", reason="overlap")
             continue
         novel = _windows(text) - existing
-        if legacy and novel & introduced:
+        if (legacy or policy == "revision") and novel & introduced:
             rejected["duplicate"] += 1
             record.update(status="rejected", reason="duplicate")
             continue

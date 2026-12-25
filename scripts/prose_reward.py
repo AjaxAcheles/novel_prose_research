@@ -4,6 +4,7 @@ from statistics import mean
 
 PAIRWISE_VERSION = "grounded-craft-v3"
 RUBRIC_VERSION = "independent-x2-v4"
+STORY_RUBRIC = "story-independent-x2-v5"
 TIE_THRESHOLD = .35
 PRIMARY = ("immersion", "specificity", "characterization", "voice")
 DIMENSIONS = {"immersion": .25, "characterization": .20, "voice": .20,
@@ -67,7 +68,7 @@ def cohort_reward(rows):
         row["judge"].get("comparisons", {}).get("draft", {}).get("rubric")) if v}
     if len(versions) > 1:
         raise ValueError("Incompatible literary rubrics in one cohort")
-    if versions & {PAIRWISE_VERSION, RUBRIC_VERSION}:
+    if versions & {PAIRWISE_VERSION, RUBRIC_VERSION, STORY_RUBRIC}:
         return _current_cohort(rows, versions.pop())
     return _legacy_cohort(rows)
 
@@ -83,7 +84,7 @@ def _current_cohort(rows, rubric):
         gate = verdict["gate"]
         comparison = verdict.get("comparisons", {}).get("draft", {})
         win = False
-        if gate in ("skipped", "unjudged"):
+        if gate in ("skipped", "unjudged", "input_conflict", "control_unavailable", "repair_only"):
             incomplete += 1
             outcomes[gate] += 1
             continue

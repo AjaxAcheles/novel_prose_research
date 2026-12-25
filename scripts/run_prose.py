@@ -215,6 +215,19 @@ def run_baseline_pilot(adapter, args, task):
 
 
 def run_research(adapter, args, modes, dev):
+    if getattr(args, "rewrite_research", False):
+        if getattr(args, "live_matched", False):
+            from scripts.live_matched import campaign
+            return campaign(adapter, args, dev)
+        if getattr(args, "rehearse_matched", False):
+            from scripts.matched_rehearsal import campaign
+            return campaign(adapter, args, dev)
+        if getattr(args, "verify_policy", False):
+            from scripts.policy_rehearsal import campaign
+            return campaign(adapter,args,dev)
+        from scripts.research_cases import rehearse
+        return rehearse(adapter, args, dev)
+
     probe_isolation()
     if any(not model.startswith("codex_cli/") for model in
            (adapter.proposer_model, adapter.judge_model)):

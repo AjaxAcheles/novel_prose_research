@@ -28,6 +28,7 @@
         <h3>Active processes</h3>
         <div id="processes" class="processes"><p class="empty">Checking active processes…</p></div>
         <h3>Phase 3 gate</h3>
+        <div id="policy-trace" class="phase3-card" hidden></div>
         <div id="phase3-status" class="phase3-card"><p class="empty">No Phase 3 trial found.</p></div>
       </div>
       <div class="live-col">
@@ -41,11 +42,12 @@
       <div><h2>Score progression</h2><div class="sub" id="chart-scale"></div></div>
       <div class="controls">
         <label>Scope <select id="chart-scope">
+          <option value="story-independent-x2-v5">Story fidelity + Independent ×2 (v5, experimental)</option>
           <option value="independent-x2-v4" selected>Independent ×2 (v4)</option>
           <option value="grounded-craft-v3">Grounded craft (v3)</option>
           <option value="current">Active run only</option>
           <option value="legacy">Legacy rubric (0–1 scale)</option>
-          <option value="all">All rubrics (mixed scales)</option>
+          <option value="all">Historical rubrics (mixed scales)</option>
         </select></label>
         <div class="sub" id="chart-meta"></div>
       </div>

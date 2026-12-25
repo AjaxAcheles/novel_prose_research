@@ -29,7 +29,7 @@ SYNTHETIC=("Write only a short fictional scene of about 150 words. A watchmaker 
 CAP=32
 
 
-def verify(model):
+def verify(model, *, disclosure=False):
     require(model in MODELS or model in OTHER_FREE_PAGES,"unknown writer")
     model_id=model.split("/",1)[1]
     page=OTHER_FREE_PAGES.get(model,"https://build.nvidia.com/"+model_id)
@@ -44,7 +44,8 @@ def verify(model):
     if model in OTHER_FREE_PAGES:
         require((ENDPOINT+"chat/completions").encode() in raw,"wrong free endpoint")
     now=datetime.now(timezone.utc)
-    return dict(pricing_page_sha256=hashlib.sha256(raw).hexdigest(),endpoint=ENDPOINT+"chat/completions",
+    disclosure = {"offer_digest": api.lightning_offer(raw)} if disclosure and model == api.LIGHTNING else {}
+    return dict(**disclosure,pricing_page_sha256=hashlib.sha256(raw).hexdigest(),endpoint=ENDPOINT+"chat/completions",
         key_env="NVIDIA_API_KEY",model_id=model_id,upstream="nvidia",revision=canonical(entries[0]),
         zero_cost=True,terms=page,account_scope="NVIDIA Build free prototype endpoint only",
         trial_policy="https://forums.developer.nvidia.com/t/nvidia-nim-faq/300317",

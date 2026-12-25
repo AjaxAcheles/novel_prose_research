@@ -36,12 +36,20 @@ def workspace() -> Path:
 
 
 class NovelProseAdapter:
-    def __init__(self, *, substrate: str = "cx", split_file: Path | None = None, benchmark_version=None):
+    def __init__(self, *, substrate: str = "cx", split_file: Path | None = None, benchmark_version=None, rewrite_research=False):
         if split_file is not None:
             raise config.ConfigError("novel_prose uses the finalized dev/test manifest")
         if substrate != "cx":
             raise config.ConfigError("novel_prose requires --substrate cx")
         root = workspace()
+        self.rewrite_research = rewrite_research
+        if rewrite_research:
+            # No provider, mixed manifest, scoring namespace or promotion state.
+            self.root = root
+            self.benchmark_version = "challenge-v2"
+            self._catalog = {}
+            self._scenes = {}
+            return
         from scripts.local_rewriter import DEFAULT_MODEL
         from scripts.writer_providers import model_names
 
@@ -82,6 +90,20 @@ class NovelProseAdapter:
         self._scenes = {}
         self._catalog = None
 
+    def preflight_dev(self):
+        if not self.rewrite_research:
+            raise ValueError("Requires the isolated development adapter")
+        from scripts.research_cases import load_dev
+        self._scenes = load_dev(self.root)
+        self._catalog = {task: scene["revision"] for task, scene in self._scenes.items()}
+        return dict(self._catalog)
+
+    def revision_inputs(self, task_id, *, context=True, supplied_outline=None):
+        if not self.rewrite_research or task_id not in self._catalog:
+            raise ValueError("Unapproved revision task")
+        from scripts.research_cases import project_inputs
+        return project_inputs(self._scenes[task_id], context=context, supplied_outline=supplied_outline)
+
     def catalog(self):
         from scripts.build_benchmark import sources
 
@@ -90,6 +112,8 @@ class NovelProseAdapter:
         return self._catalog
 
     def preflight(self):
+        if getattr(self, "rewrite_research", False):
+            raise ValueError("Ordinary benchmark access disabled for rewrite research")
         if shutil.which("codex") is None:
             raise config.ConfigError("Official Codex CLI missing from PATH")
         from scripts.writer_providers import model_digests
@@ -104,6 +128,8 @@ class NovelProseAdapter:
             raise config.ConfigError("Both splits need usable scenes after overlap screening")
 
     def tasks(self, split: str = "all") -> list[str]:
+        if getattr(self, "rewrite_research", False):
+            raise ValueError("Ordinary benchmark access disabled for rewrite research")
         if split not in ("all", "train", "dev", "test"):
             raise ValueError(f"Unknown novel_prose split: {split}")
         partitions = ("dev", "test") if split == "all" else ("dev" if split == "train" else split,)
@@ -112,6 +138,8 @@ class NovelProseAdapter:
                 and not self.scene(task)["anti_memorization"]["final"]["flagged"]]
 
     def scene(self, task_id: str) -> dict:
+        if getattr(self, "rewrite_research", False):
+            raise ValueError("Ordinary benchmark access disabled for rewrite research")
         from scripts.prose_common import read_json
 
         if not re.fullmatch(r"(dev|test)/[a-zA-Z0-9][a-zA-Z0-9_-]*", task_id):
@@ -151,6 +179,8 @@ class NovelProseAdapter:
         return self.scene(task_id)["metadata"]["genre"]
 
     def inputs(self, task_id: str) -> dict:
+        if getattr(self, "rewrite_research", False):
+            raise ValueError("Ordinary benchmark access disabled for rewrite research")
         scene = self.scene(task_id)
         metadata = {key: scene["metadata"][key] for key in
                     ("genre", "era", "pov", "tense", "tone", "character_notes")}

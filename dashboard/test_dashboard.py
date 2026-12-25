@@ -308,3 +308,35 @@ def test_phase3_activity_and_experience_summary(tmp_path):
     res = collector.research()
     assert res["experience_records"] == 2
     assert "Lesson one." in res["experience_md"]
+
+
+def test_experimental_story_rubric_and_private_evidence(tmp_path):
+    version = "story-independent-x2-v5"
+    write(tmp_path, f"{ARTIFACT}/summary.json", json.dumps({"dev": {BRANCH: {"stage": "mini-dev"}}}))
+    write(tmp_path, f"{ARTIFACT}/{BRANCH}/evaluations/dev/weak.json", json.dumps({
+        "judge": {"gate": "input_conflict", "rubric": version,
+                  "story_audit": {"findings": ["PRIVATE_FIXTURE"]}},
+        "result": {"rewritten_text": "PRIVATE_FIXTURE"}}))
+    row = Collector(tmp_path)._round(Path(ARTIFACT))
+    assert row["rubric"] == version
+    assert row["candidates"][0]["gates"] == {"input_conflict": 1}
+    assert "PRIVATE_FIXTURE" not in json.dumps(row)
+
+
+def test_policy_redaction(tmp_path):
+    folder = tmp_path / "runs/novel_prose/rewrite-research/fixture/round-000001"
+    folder.mkdir(parents=True)
+    report = folder / "report.json"
+    row = dict(action="confirm", reason="copy", selection="long", version="a"*12,
+               assigned=5, base=1, challenger=3, remaining=3, private=TOKEN)
+    data = dict(version="offline-policy-v1", policy=dict(active="a"*12, rollback="b"*12,
+                budget=dict(writer=5, judge=25), simulation=True, trace=[row], raw=TOKEN))
+    report.write_text(json.dumps(data))
+    collector = Collector(tmp_path)
+    result = collector.experience_summary()["policy"]
+    assert result["trace"][0]["remaining"] == 3
+    assert TOKEN not in str(result)
+    assert collector._round(folder.relative_to(tmp_path))["policy"] == result
+    row["action"] = TOKEN
+    report.write_text(json.dumps(data))
+    assert "policy" not in collector.experience_summary()

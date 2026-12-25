@@ -427,6 +427,41 @@ class Collector:
         base["experience_updated"] = exp["updated"]
         return base
 
+    def _policy(self, path):
+        """Only typed counters, enums and short digests may reach the browser."""
+        report = self._json(path / "report.json")
+        p = report.get("policy")
+        if (report.get("version")!="offline-policy-v1" or not isinstance(p,dict)
+                or p.get("simulation") is not True):
+            return None
+        def number(n):
+            if type(n) is not int or not 0 <= n <= 1000:
+                raise ValueError()
+            return n
+        def token(value):
+            if not re.fullmatch("[a-f0-9]{12}",value):
+                raise ValueError()
+            return value
+        try:
+            trace=[]
+            for row in p["trace"][-8:]:
+                if (row["action"] not in ("keep","confirm","provisional","restore","monitor","retain","pause","freeze","unconfirmed")
+                        or row["reason"] not in ("copy","echo","no_target","veto","fidelity")
+                        or row["selection"] not in ("baseline","long","low-coverage","broad")):
+                    return None
+                outcome=row.get("outcome","unavailable")
+                if outcome not in ("unavailable","safety","incomplete","quality","insufficient_gain",
+                                    "confirmed_gain","repeated_yield_loss","repeated_quality_loss"):
+                    return None
+                trace.append(dict(outcome=outcome,action=row["action"], reason=row["reason"], selection=row["selection"],
+                    version=token(row["version"]), assigned=number(row["assigned"]),
+                    base=number(row["base"]), challenger=number(row["challenger"]),
+                    remaining=number(row["remaining"])))
+            return dict(active=token(p["active"]), rollback=token(p["rollback"]), trace=trace,
+                        writer=number(p["budget"]["writer"]),judge=number(p["budget"]["judge"]))
+        except (TypeError,KeyError,ValueError):
+            return None
+
     def experience_summary(self, *, include_text=False, pending=None):
         md_text, md_mtime = self._read("runs/novel_prose/EXPERIENCE.md", 1_000_000, str)
         def count_lines(text):
@@ -434,6 +469,17 @@ class Collector:
         rec_count, rec_mtime = self._read("runs/novel_prose/experience.jsonl", 32_000_000, count_lines)
         updated = max((t for t in (md_mtime, rec_mtime) if t is not None), default=None)
         result = {"records": rec_count or 0, "updated": updated}
+        latest = -1
+        for folder in self._children("runs/novel_prose/rewrite-research", re.compile(r"[A-Za-z0-9_-]{1,64}"), directories=True):
+            path = folder / "round-000001"
+            policy = self._policy(path)
+            if policy:
+                try:
+                    stamp = (self.root/path/"report.json").stat().st_mtime_ns
+                except OSError:
+                    continue
+                if stamp > latest:
+                    result["policy"], latest = policy, stamp
         if include_text:
             result["markdown"] = public_text(md_text or "", pending if pending is not None else self._reviews()[0])
         return result
@@ -607,7 +653,7 @@ class Collector:
             rubric = "legacy" if summary else "pending"
         return {"run_id": path.parent.name, "round_id": path.name, "round": int(ROUND_ID.fullmatch(path.name)[1]),
                 "mode": summary.get("mode") or snapshot.get("mode"), "complete": bool(summary),
-                "rubric": rubric,
+                "rubric": rubric, "policy": self._policy(path),
                 "selected": selected if isinstance(selected, str) else None, "promoted": summary.get("promoted") is True,
                 "held_out": plain_fields(summary.get("held_out"), BRANCH_FIELDS),
                 "champion": plain_fields(summary.get("champion"), (*BRANCH_FIELDS, "name", "round_id")),
