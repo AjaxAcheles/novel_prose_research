@@ -295,3 +295,44 @@ class Pilot(unittest.TestCase):
         self.assertEqual(plan["cited"], "key")
         self.assertEqual(arms["challenger"]["selection"], "broad")
         self.assertEqual(arms["base"]["selection"], "baseline")
+
+
+class PlanningBoundary(unittest.TestCase):
+    def test_retry_scope_when_budget_cannot_be_used(self):
+        from scripts import research_pilot_local as pilot
+        from scripts.research_transport import Pause
+        import json
+
+        observed = []
+
+        def choose(stage, prompt):
+            view = json.loads(prompt.splitlines()[-1])
+            observed.append(view)
+            return json.dumps(dict(choice="scope", lesson=0, hypothesis="Only broad has targets."))
+
+        state = pilot.initial("ollama/qwen3.5:9b")
+        state["history"] = [dict(arm="challenger", proposed_change="scope")]
+        args = (
+            SimpleNamespace(config={"writers": ["ollama/qwen3.5:9b"]}, research=choose),
+            SimpleNamespace(check=lambda x: x),
+            state,
+            [dict(hash="x")],
+        )
+        with self.assertRaisesRegex(Pause, "no_target"):
+            pilot.propose(*args, opportunity=dict(baseline=0, broad=0))
+        self.assertFalse(observed)
+        arms, _ = pilot.propose(*args, opportunity=dict(baseline=0, broad=2))
+        self.assertEqual(set(observed[0]["choices"]), {"scope"})
+        self.assertEqual(arms["challenger"]["selection"], "broad")
+
+    def test_source_only_counts(self):
+        from scripts import research_pilot_local as pilot
+
+        inputs = {
+            "a": dict(
+                ai_draft="When the north wind blows, the old clock strikes the hour. "
+                + "Unspoken. " * 8
+            ),
+            "b": dict(ai_draft="The young man walked home."),
+        }
+        self.assertEqual(pilot.opportunities(inputs, list(inputs)), dict(baseline=0, broad=1))

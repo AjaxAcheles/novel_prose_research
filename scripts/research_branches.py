@@ -25,7 +25,7 @@ def direction(editor, patch):
     return digest([editor, patch])
 
 
-def propose(bus, index, state, lessons):
+def propose(bus, index, state, lessons, *, opportunity=None):
     active = state["active"]
     base = active["editor"]
     history = decision.loop_observations(state["history"])
@@ -42,7 +42,7 @@ def propose(bus, index, state, lessons):
     )
     if bus.config.get("pilot"):
         from scripts.research_pilot_local import propose as local_propose
-        return local_propose(bus,index,state,lessons)
+        return local_propose(bus,index,state,lessons,opportunity=opportunity)
     if bus.config.get("study")=="rd-v3":
         from scripts import research_rd3, research_fact
         return research_rd3.screen(base,bus.config),dict(lever="paradigm",

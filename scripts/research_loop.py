@@ -312,6 +312,10 @@ def run(bus, index, scenes, explore, reserve, started):
                     branch=state["pending"],
                     hypothesis="Independent matched replication",
                 )
+            elif cfg.get("pilot"):
+                counts=pilot.opportunities(scenes,tasks)
+                arms,plan=branches.propose(bus,index,state,lessons,opportunity=counts)
+                plan["targetable_inputs"]=counts
             else:
                 arms, plan = branches.propose(bus, index, state, lessons)
             if state["previous"]:

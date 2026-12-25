@@ -1,6 +1,7 @@
 """Bounded exploration of the fact-locked editor. No external or promotion route."""
 
 import json
+import re
 from pathlib import Path
 from scripts import research_fact as fact, research_frames as frames
 from scripts import research_polish as prose
@@ -36,7 +37,7 @@ def check_gate(root):
 def bind(cfg, root):
     check_gate(root)
     if (
-        cfg["campaign"] != "rd3-pilot-01"
+        not re.fullmatch(r"rd3-pilot-[0-9]{2}", cfg["campaign"])
         or cfg["rounds"] not in (3, 4, 5)
         or cfg["caps"] != {"writer": 40, "judge": 57, "research": 12}
         or cfg["writers"] != ["ollama/qwen3.5:9b"]
@@ -89,7 +90,18 @@ def options(base):
     )
 
 
-def propose(bus, index, state, lessons):
+def opportunities(scenes, tasks):
+    """Draft-only number of inputs on which each scope can invoke a writer."""
+    counts = {"baseline": 0, "broad": 0}
+    for task in tasks:
+        draft = scenes[task]["ai_draft"]
+        for scope in counts:
+            units = fact.targets(draft, broad=scope == "broad")
+            counts[scope] += int(bool(frames.choices({"ai_draft": draft}, units)))
+    return counts
+
+
+def propose(bus, index, state, lessons, *, opportunity=None):
     from scripts.research_editor import check_recipe
     from scripts.research_branches import direction
     from scripts.prose_common import json_reply
@@ -100,6 +112,14 @@ def propose(bus, index, state, lessons):
         for k, p in options(base).items()
         if (base | p) != base and direction(base, p) not in state["retired"]
     }
+    if opportunity is not None:
+        changes = {
+            name: patch
+            for name, patch in changes.items()
+            if opportunity[(base | patch)["selection"]] > 0
+        }
+        if not changes:
+            raise Pause("no_target")
     old = {
         h.get("proposed_change") for h in state["history"] if h["arm"] == "challenger"
     }
@@ -110,13 +130,14 @@ def propose(bus, index, state, lessons):
     view = dict(
         baseline={k: base[k] for k in ("selection", "temperature", "calls")},
         choices=choices,
+        targetable_inputs=opportunity,
         lessons=lessons,
         prior=state["history"][-6:],
     )
     prompt = (
         "Choose one matched experiment for high-marker fiction. Both editors select from source-derived "
         "clause arrangements. baseline selection covers marked sentences only. broad also covers other "
-        "sentences in the same high-marker passage. Coverage under 3% cannot reach literary review. "
+        "sentences in the same high-marker passage. Retained edit under 3% cannot reach literary review. Counts of calls in history are totals across inputs. "
         "Preserve fidelity. Prefer narrower effective edits and fewer calls. No fresh confirmation. "
         "Use prior results and cite the zero-based index of a supplied lesson that informs your choice. "
         "Return JSON only with keys choice (exact name in choices), lesson (integer), hypothesis "
