@@ -54,10 +54,40 @@ def check_cost(data, *, nvidia=False):
     return seen
 
 
-def lightning_offer(page):
+RESEARCH_WRITERS = (LIGHTNING, "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nvidia/nemotron-3.5-bolt-e4b")
+UNAVAILABLE = {"nvidia/nvidia/nemotron-3-ultra-550b-a55b": "404",
+               "nvidia/moonshotai/kimi-k3.1-pro": "timeout", "nvidia/minimaxai/minimax-m3.1-flash": "timeout"}
+
+
+def research_offer(model):
+    """Public read-only verification, no key or inference. Never substitute another model."""
+    if model not in RESEARCH_WRITERS:
+        raise RouteBlocked("Unavailable research writer")
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    root = "https://integrate.api.nvidia.com/v1"
+    name = model.split("/", 1)[1]
+    with opener.open(root + "/models", timeout=30) as res:
+        entries = [x for x in json.load(res)["data"] if x["id"] == name]
+    if len(entries) != 1 or entries[0]["owned_by"] != "nvidia":
+        raise RouteBlocked("Unverified model ownership")
+    url = "https://build.nvidia.com/" + name
+    with opener.open(url, timeout=45) as res:
+        page = res.read(2_000_001)
+    if len(page) > 2_000_000:
+        raise RouteBlocked("Incomplete pricing proof")
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    return dict(offer_digest=lightning_offer(page, model=model), pricing_page_sha256=hashlib.sha256(page).hexdigest(),
+                revision=fingerprint(entries[0]), terms=url, endpoint=root + "/chat/completions",
+                upstream="nvidia", model_id=name, key_env="NVIDIA_API_KEY", purposes=["research-prose"],
+                zero_cost=True, training_retention_accepted=True, retention="User accepted training and retention",
+                verified_at=now.isoformat(), expires_at=(now+timedelta(minutes=5)).isoformat())
+
+
+def lightning_offer(page, *, model=LIGHTNING):
     """Bind the explicit prototype offer, excluding unrelated dynamic markup."""
     import re
-    model = LIGHTNING.split("/", 1)[1]
+    model = model.split("/", 1)[1]
     endpoint = "https://integrate.api.nvidia.com/v1"
     html = page.decode("utf-8", errors="replace")
     offer = "Start building with a free API endpoint."
@@ -69,7 +99,7 @@ def lightning_offer(page):
             or re.search(r'paid (?:API )?endpoint|no longer free|free endpoint (?:unavailable|disabled)|'
                          r'\$[0-9.]+\s*(?:/|per )\s*(?:[0-9KM.]+\s*)?tokens?', html, re.I)):
         raise RouteBlocked("Missing or conflicting free prototype disclosure")
-    return fingerprint([FREE_PAGE, model, endpoint, "Prototype", offer, "Free Endpoint"])
+    return fingerprint(["https://build.nvidia.com/" + model, model, endpoint, "Prototype", offer, "Free Endpoint"])
 
 
 def verify_lightning(*, disclosure=False):
@@ -105,7 +135,7 @@ def route_for(model, purpose, payload_hash):
     route = read_json(Path(path)).get(model)
     if not route:
         raise RouteBlocked("Model route has no verification")
-    if purpose not in ("pilot", "phase3-dev", "rewrite-dev", "regular-dev", "benchmark-draft", "prompt-experiment"):
+    if purpose not in ("research-prose", "pilot", "phase3-dev", "rewrite-dev", "regular-dev", "benchmark-draft", "prompt-experiment"):
         raise RouteBlocked("External API is restricted to story writing")
     if route.get("zero_cost") is not True or not (route.get("training_retention_accepted") is True or
             (route.get("no_training") is True and route.get("retention_verified") is True)):
@@ -146,6 +176,15 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
     if purpose in ("phase3-dev", "rewrite-dev") and (model != LIGHTNING or temperature != .9 or system
             or not route.get("pricing_page_sha256") or route.get("terms") != FREE_PAGE):
         raise RouteBlocked("Invalid bounded writer configuration")
+    if purpose == "research-prose":
+        from scripts.provisional_seed.revision import VERSION
+        if (system or not .2 <= temperature <= .9 or not prompt.startswith(VERSION+"\n")
+                or before_send is None or not audit or route.get("key_env") != "NVIDIA_API_KEY"):
+            raise RouteBlocked("Invalid sealed request")
+        proof = research_offer(model)
+        if any(route.get(k) != proof[k] for k in ("terms", "offer_digest", "revision", "upstream", "endpoint")):
+            raise RouteBlocked("Research offer changed")
+        write_json(audit.with_suffix(".pricing.json"), proof)
     if purpose == "rewrite-dev":
         from scripts.provisional_seed.revision import VERSION
         if (not prompt.startswith(VERSION+"\n") or route.get("key_env") != "NVIDIA_API_KEY" or route["upstream"] != "nvidia"):

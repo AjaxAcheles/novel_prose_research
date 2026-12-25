@@ -30,7 +30,7 @@ FIELDS = (
 def evaluation_identity(adapter):
     from scripts.reference_expansion import reference_identity
     root = Path(__file__).resolve().parent
-    names = ("evolution.py", "wqrm_shadow.py", "datasets/build_calibration/wqrm_cpu.py", "evaluate_prose.py", "diversity.py", "prose_reward.py", "local_rewriter.py",
+    names = ("evolution.py", "evaluate_prose.py", "diversity.py", "prose_reward.py", "local_rewriter.py",
              "candidate_worker.py", "candidate_isolation.py", "writer_providers.py", "verified_packages.py", "research_schedule.py", "specialists.py",
              "specialist_pipeline.py", "prose_calibration.py", "reference_expansion.py", "stylometrics.py", "prose_checkpoint.py")
     digest = hashlib.sha256()
@@ -215,7 +215,12 @@ def run_baseline_pilot(adapter, args, task):
 
 
 def run_research(adapter, args, modes, dev):
+    if getattr(args, "continuous", False) and not getattr(args, "rewrite_research", False):
+        raise ValueError("Continuous novel_prose requires sealed --rewrite-research")
     if getattr(args, "rewrite_research", False):
+        if args.continuous:
+            from scripts.research_loop import campaign
+            return campaign(adapter, args, dev)
         if getattr(args, "live_matched", False):
             from scripts.live_matched import campaign
             return campaign(adapter, args, dev)

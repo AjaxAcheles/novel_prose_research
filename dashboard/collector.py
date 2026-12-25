@@ -462,6 +462,40 @@ class Collector:
         except (TypeError,KeyError,ValueError):
             return None
 
+    def _loop_status(self, folder):
+        value, stamp = self._read(folder / "loop-status.json", 8192, json.loads)
+        if not isinstance(value, dict) or value.get("version") != "sealed-loop-v1":
+            return None
+        choices = {
+            "action": "start design screen reflect keep retire rollback provisional pause",
+            "reason": "ready no_yield needs_confirmation confirmed_gain insufficient_gain regression two_losses "
+                      "operator wall daily route credential delivery unavailable codex quota budget charge invalid",
+            "mode": "exploration_mode confirmation_enabled",
+            "lever": "none confirmation writer temperature selection calls instruction validator recovery selector filter",
+        }
+        def count(x):
+            if type(x) is not int or not 0 <= x <= 10**10:
+                raise ValueError
+            return x
+        try:
+            result = {k: value[k] for k in choices if value[k] in choices[k].split()}
+            if len(result) != len(choices) or type(value["offline"]) is not bool:
+                return None
+            for k in ("round", "elapsed", "started", "pending", "remaining", "experience_delta"):
+                result[k] = count(value[k])
+            for key in ("usage", "caps", "counts"):
+                fields = ("writer", "judge", "research") if key != "counts" else (
+                    "literary", "fidelity", "fidelity_uncertain", "skipped", "constraints", "diversity", "input_conflict", "unjudged")
+                result[key] = {k: count(value[key].get(k, 0)) for k in fields}
+            for name, lo, hi in (("temperature", .2, .9), ("calls", 1, 2)):
+                pair = value.get(name)
+                if isinstance(pair,list) and len(pair) == 2 and all(type(x) in (int,float) and lo<=x<=hi for x in pair):
+                    result[name] = pair
+            return dict(result, offline=value["offline"], finished=value.get("finished") is True,
+                        confirming=value.get("confirming") is True, updated=stamp)
+        except (TypeError, KeyError, AttributeError, ValueError):
+            return None
+
     def experience_summary(self, *, include_text=False, pending=None):
         md_text, md_mtime = self._read("runs/novel_prose/EXPERIENCE.md", 1_000_000, str)
         def count_lines(text):
@@ -471,6 +505,9 @@ class Collector:
         result = {"records": rec_count or 0, "updated": updated}
         latest = -1
         for folder in self._children("runs/novel_prose/rewrite-research", re.compile(r"[A-Za-z0-9_-]{1,64}"), directories=True):
+            current = self._loop_status(folder)
+            if current and current["updated"] > result.get("loop", {}).get("updated", -1):
+                result["loop"] = current
             path = folder / "round-000001"
             policy = self._policy(path)
             if policy:

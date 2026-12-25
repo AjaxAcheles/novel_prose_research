@@ -70,7 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="print the stream order, the namespaces and the split's domains, then "
         "exit — no rollouts, no sessions, nothing written",
     )
-    g.add_argument("--rewrite-research", action="store_true", help="offline dev-only rewrite rehearsal")
+    g.add_argument("--rewrite-research", action="store_true", help="sealed development research")
     g.add_argument("--live-matched", action="store_true", help="one manifest-bound development screen")
     g.add_argument("--rehearse-matched", action="store_true", help="offline paired memory comparison")
     g.add_argument("--verify-policy", action="store_true", help="simulate research succession with offline fixtures")
@@ -80,7 +80,12 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("--cost-manifest", type=Path)
     g.add_argument("--resume", action="store_true")
     g.add_argument("--continuous", action="store_true", help="novel_prose only: run until stopped")
-    g.add_argument("--rounds", type=int, default=1, help="novel_prose only: finite round count")
+    for key in ("max-writer-calls", "max-judge-calls", "max-proposer-calls", "daily-writer-calls", "wall-seconds", "screen-size"):
+        g.add_argument("--" + key, type=int)
+    g.add_argument("--free-writer", action="append")
+    g.add_argument("--first-lever", choices=("temperature", "auto"))
+    g.add_argument("--offline-loop", action="store_true")
+    g.add_argument("--rounds", type=int, default=None, help="novel_prose only: finite round count")
     g.add_argument("--mini-dev-only", action="store_true", help="novel_prose only: screen six scenes and finish")
     g.add_argument("--proposer-timeout", type=int, default=900, help="novel_prose isolated Codex call timeout")
     g.add_argument(
@@ -147,6 +152,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(args: argparse.Namespace) -> int:
+    args.until_budget = args.rounds is None and args.continuous
+    if args.rounds is None:
+        args.rounds = 1
+    if args.bench == "novel_prose" and args.continuous:
+        if not args.rewrite_research or any((args.live_matched, args.verify_policy, args.import_diagnostics,
+                                             args.rehearse_matched, args.verify_rewriting, args.cost_manifest)):
+            raise ValueError("Continuous research requires the standalone sealed rewriting path")
+    elif any(x is not None for x in (args.max_writer_calls, args.max_judge_calls, args.max_proposer_calls,
+             args.daily_writer_calls, args.wall_seconds, args.screen_size, args.free_writer, args.first_lever)) or args.offline_loop:
+        raise ValueError("Loop settings require --rewrite-research --continuous")
     if args.live_matched and (not args.rewrite_research or args.verify_policy or args.verify_rewriting
                               or args.rehearse_matched or args.import_diagnostics or args.rounds != 1):
         raise ValueError("--live-matched requires a single standalone rewrite screen")
@@ -159,10 +174,10 @@ def _main(args: argparse.Namespace) -> int:
         raise ValueError("--verify-rewriting requires a single offline rewrite round with --import-diagnostics")
     if args.rewrite_research:
         if (args.bench != "novel_prose" or args.substrate != "cx" or args.split != "dev"
-                or args.workers != 1 or args.continuous or args.rounds < 1 or args.baseline_pilot
+                or args.workers != 1 or args.rounds < 1 or args.baseline_pilot
                 or args.mini_dev_only or args.split_file or args.only_domains or args.max_tasks is not None
                 or args.subset or args.k != 1 or args.seed is not None or args.modes != "parallel"):
-            raise ValueError("Rewrite rehearsal requires finite novel_prose cx --split dev --workers 1 without overrides")
+            raise ValueError("Rewrite research requires novel_prose cx --split dev --workers 1 without overrides")
         from ..benchmarks.novel_prose import NovelProseAdapter
         adapter = NovelProseAdapter(rewrite_research=True)
         from scripts.run_prose import run_research

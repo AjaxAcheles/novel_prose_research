@@ -1,0 +1,334 @@
+"""The host builds every request and splice. Isolated code only selects indices."""
+
+import json
+import re
+import time
+from functools import lru_cache
+
+from sandbox.edit_policy import revision_copy, select_edits, source_id
+from scripts import research_decision as decision
+from scripts import research_policy as policy
+from scripts.evolution import _edit_ratio
+from scripts.prose_common import read_json, write_json
+from scripts.provisional_seed import revision
+from scripts.research_cases import digest, local
+from scripts.writer_providers import LIGHTNING
+
+ALL = "def decide(view):\n    return list(range(len(view['items'])))"
+BASE = dict(
+    temperature=0.9,
+    calls=1,
+    writer=LIGHTNING,
+    selection="baseline",
+    validator="strict",
+    instruction="recast",
+    recovery="single",
+    selector=ALL,
+    filter=ALL,
+)
+INV = ("selection", "validator", "recovery", "selector", "filter")
+DOM = ("temperature", "calls", "writer", "instruction")
+INSTRUCTIONS = decision.INSTRUCTIONS | {
+    "concrete": "Use concrete verbs and varied clause rhythm. Protect every cause, motive and epistemic qualification.",
+    "voice": "Bring the narration closer to its viewpoint. Preserve tense and keep every action and intention distinct.",
+}
+
+
+def check_recipe(recipe, writers):
+    if (
+        not isinstance(recipe, dict)
+        or recipe.keys() != BASE.keys()
+        or type(recipe["temperature"]) not in (int, float)
+        or not 0.2 <= recipe["temperature"] <= 0.9
+        or type(recipe["calls"]) is not int
+        or recipe["calls"] not in (1, 2)
+        or recipe["writer"] not in writers
+        or recipe["selection"] not in revision.SELECTIONS
+        or recipe["validator"] not in ("strict", "spatial")
+        or recipe["instruction"] not in INSTRUCTIONS
+        or recipe["recovery"] not in ("single", "anchors", "best-of-two")
+        or recipe["recovery"] == "best-of-two"
+        and recipe["calls"] != 2
+    ):
+        raise ValueError("Unapproved recipe")
+    for k in ("selector", "filter"):
+        if not isinstance(recipe[k], str) or not 1 <= len(recipe[k].encode()) <= 3000:
+            raise ValueError("Invalid editor")
+    return recipe
+
+
+class EditorError(ValueError):
+    def __init__(self, calls):
+        self.calls = calls
+
+
+def choose(source, items, calls=0):
+    if not items:
+        return []
+    import subprocess
+
+    try:
+        indices = policy.isolated(source, {"items": items})
+    except (ValueError, subprocess.TimeoutExpired, TypeError) as exc:
+        raise EditorError(calls) from exc
+    if (
+        not isinstance(indices, list)
+        or not all(type(i) is int and 0 <= i < len(items) for i in indices)
+        or indices != sorted(set(indices))
+    ):
+        raise EditorError(calls)
+    return indices
+
+
+@lru_cache(maxsize=1)
+def _anchors():
+    # The seed normally lives beside the host-supplied edit_policy module.
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    from scripts.prose_checkpoint import SEED
+
+    spec = spec_from_file_location("sandbox.seed_anchors", SEED / "mechanics.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.protected_sentence_anchors
+
+
+def compatible(original, new, validator):
+    # Load the unmodified seed validator alongside the shared edit policy.
+    anchors = _anchors()
+    if validator == "spatial":
+        # Only the literal physical binding idiom. Numerical approximations remain protected.
+        original = re.sub(r"\b(tied|wrapped|looped) around the (?=[a-z]+\b)", r"\1 on the ", original)
+        new = re.sub(r"\b(tied|wrapped|looped) around the (?=[a-z]+\b)", r"\1 on the ", new)
+    return 0.7 <= len(new.split()) / max(len(original.split()), 1) <= 1.3 and anchors(original, new)
+
+
+def risk(source, text):
+    protected = r"\b(?:never|not|no|before|after|then|because|since|perhaps|maybe|might|could|would|must|ought|should|intends?|wants?|considers?|dreads?|stops?|expects?|obligation|without|against|toward|until|rather|than)\b"
+    return re.findall(protected, source.lower()) != re.findall(protected, text.lower())
+
+
+def request(inputs, targets, instruction, prior=None):
+    draft = inputs["ai_draft"]
+    payload = dict(
+        ai_draft=draft,
+        context_before=inputs.get("context_before"),
+        outline=None,
+        targets={f"P{i}": draft[a:b] for i, (a, b) in enumerate(targets, 1)},
+    )
+    prefix = revision.VERSION + "\n" + revision.RULES + " " + INSTRUCTIONS[instruction]
+    if prior is not None:
+        prefix += " Rewrite the marked lines once more. Restore any missing motives, cause, actors and uncertainty in the prior prose. Output only corrected fiction lines."
+        payload["prior_prose"] = prior
+    return prefix + "\n\n" + json.dumps(payload, ensure_ascii=False), sum(
+        len(s.split()) for s in payload["targets"].values()
+    )
+
+
+def execute(bus, task, inputs, recipe):
+    check_recipe(recipe, bus.config["writers"])
+    draft = inputs["ai_draft"]
+    start = time.monotonic()
+    original = revision.request(**inputs, selection=recipe["selection"])[0]
+    selected = choose(recipe["selector"], [draft[a:b] for a, b in original])
+    targets = [original[i] for i in selected]
+    if len(targets) > 16 or len(set(targets)) != len(targets):
+        raise EditorError(0)
+    elapsed = time.monotonic() - start
+    replies = []
+    attempts = []
+    for n in range(recipe["calls"] if targets else 0):
+        prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None)
+        answer = bus.write(task, recipe, prompt, count, n)
+        status, parts = revision.parse(answer, targets)
+        attempts.append(dict(index=n, prompt=digest(prompt), response=digest(answer), status=status))
+        if status != "complete" or any(len(x) > 1300 for x in parts):
+            break
+        replies.append(parts)
+    options = []
+    edits = []
+    raw = []
+    start = time.monotonic()
+    for i, (a, b) in enumerate(targets):
+        if not replies:
+            break
+        text = draft[a:b]
+        raw.append(dict(start=a, end=b, text=replies[-1][i]))
+        candidates = list(enumerate(replies, 1))
+        if recipe["recovery"] != "best-of-two":
+            candidates = candidates[-1:] if len(replies) == recipe["calls"] else []
+        for index, parts in reversed(candidates):
+            part = parts[i]
+            if (
+                revision_copy(draft, a, b, part)
+                or not compatible(text, part, recipe["validator"])
+                or recipe["recovery"] != "single"
+                and risk(text, part)
+            ):
+                continue
+            options.append(
+                dict(
+                    start=a,
+                    end=b,
+                    text=part,
+                    source_id=source_id(draft, a, b),
+                    weakness=0.8,
+                    gain=0.8,
+                    risk=0.1,
+                    origin="writer",
+                    call_index=index,
+                )
+            )
+            break
+    for i in choose(
+        recipe["filter"], [[draft[e["start"] : e["end"]], e["text"]] for e in options], len(attempts)
+    ):
+        edits.append(options[i])
+    output = select_edits(draft, edits, policy="revision")
+    rewritten = output["rewritten_text"]
+
+    def splice(items):
+        body = draft
+        for e in reversed(items):
+            body = body[: e["start"]] + e["text"] + body[e["end"] :]
+        return body
+
+    if splice(output["applied"]) != rewritten:
+        raise ValueError("Splice mismatch")
+    return dict(
+        rewritten_text=rewritten,
+        attempts=attempts,
+        llm_calls=len(attempts),
+        local_cpu_seconds=elapsed + time.monotonic() - start,
+        raw_edit=_edit_ratio(draft, splice(raw)),
+        retained_edit=_edit_ratio(draft, rewritten),
+        selected=len(targets),
+        accepted=len(output["applied"]),
+        coverage=sum(b - a for a, b in targets) / len(draft),
+        edit_stats=output["edit_stats"],
+        outcome=(
+            "no_target"
+            if not targets
+            else "invalid"
+            if len(replies) < recipe["calls"]
+            else "rewrite"
+            if rewritten != draft
+            else "veto"
+        ),
+    )
+
+
+def control_check(scene):
+    """Protected scenes use the host's empty proposal set. Never pass them to an editor or model."""
+    if not scene["control"] or not scene["unavailable"]:
+        raise ValueError("Invalid local control")
+    text = scene["ai_draft"]
+    check = select_edits(text, [], policy="revision")
+    if check["rewritten_text"] != text or check["applied"]:
+        raise ValueError("Control regression")
+    return dict(status="local_abstention", calls=0)
+
+
+def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
+    from scripts import evaluate_prose as evaluator
+    from scripts import story_contract as story
+    from scripts import wqrm_shadow
+    from scripts.diversity import audit_corpus
+    from scripts.prose_common import InvalidModelReply
+    from scripts.research_cases import project_inputs
+
+    bus.arm = arm
+    root = folder / arm
+    rows = {}
+    corpus = []
+    judge = evaluator.bind_ratings(bus, bus.root / "ratings/dev", identity)
+    for task in panel:
+        bus.check()
+        scene = scenes[task]
+        data = project_inputs(scene)
+        path = local(root, "rollouts/" + task + ".json")
+        binding = digest([identity, task, data, recipe, arm, bus.round])
+        if path.exists():
+            item = read_json(path)
+            if item.pop("receipt") != digest(item) or item["binding"] != binding:
+                raise ValueError("Changed rollout")
+            result = item["result"]
+        else:
+            try:
+                result = execute(bus, task, data, recipe)
+            except EditorError as exc:
+                result = dict(
+                    rewritten_text=data["ai_draft"],
+                    runtime_error="isolated editor rejected",
+                    outcome="invalid",
+                    retained_edit=0,
+                    raw_edit=0,
+                    llm_calls=exc.calls,
+                    local_cpu_seconds=0,
+                )
+            item = dict(binding=binding, result=result)
+            write_json(path, item | dict(receipt=digest(item)))
+        rows[task] = dict(
+            task=task,
+            result=result,
+            recipe=digest(recipe),
+            edit_ratio=result["retained_edit"],
+            shadow_code=story.shadow_id(),
+            binding=binding,
+        )
+        if not evaluator.constraints(data, result):
+            corpus.append(
+                dict(
+                    scene_id=task,
+                    book_id=scene["book"],
+                    draft=data["ai_draft"],
+                    rewrite=result["rewritten_text"],
+                    quality_tier=scene["tier"],
+                    context=data.get("context_before", ""),
+                )
+            )
+    audit = audit_corpus(corpus)
+    for task, row in rows.items():
+        bus.check()
+        path = local(root, "evaluations/" + task + ".json")
+        data = project_inputs(scenes[task])
+        result = row["result"]
+        if path.exists():
+            old = read_json(path)
+            if (
+                old.pop("receipt") != digest(old)
+                or old["binding"] != row["binding"]
+                or old["result"] != result
+            ):
+                raise ValueError("Changed evaluation")
+            row.update(old)
+        else:
+            wqrm_shadow.observe(row, data)
+            j = dict(rubric=story.STORY_RUBRIC, quality_delta=None, comparisons={})
+            if evaluator.constraints(data, result):
+                j.update(gate="constraints")
+            elif not audit["passed"]:
+                j.update(gate="diversity")
+            elif row["edit_ratio"] < story.MIN_EDIT:
+                j.update(
+                    gate="skipped", reason=result["outcome"] if not row["edit_ratio"] else "minimum_edit"
+                )
+            else:
+                try:
+                    j = evaluator.evaluate(
+                        data,
+                        result,
+                        None,
+                        judge,
+                        label=row["binding"],
+                        seed=0,
+                        story=True,
+                        include_gold=False,
+                        calibration="",
+                    )
+                except InvalidModelReply:
+                    j.update(gate="unjudged", reason="invalid_judge")
+            row.update(judge=j, diversity=audit)
+            write_json(path, row | dict(receipt=digest(row)))
+        progress(row)
+    return rows

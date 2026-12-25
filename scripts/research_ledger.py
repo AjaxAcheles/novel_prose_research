@@ -32,6 +32,10 @@ class Pending(RuntimeError):
     pass
 
 
+class Refused(RuntimeError):
+    """A definite rejection, charged to the ceiling, never ambiguous delivery."""
+
+
 class Ledger:
     def __init__(self, root, campaign, caps, per_arm):
         for limits in (caps, per_arm):
@@ -41,6 +45,17 @@ class Ledger:
                 raise ValueError("Invalid limits")
         self.root, self.campaign = root, campaign
         self.config = {"campaign": campaign, "caps": dict(caps), "per_arm": dict(per_arm)}
+
+    def recover_preflights(self):
+        """Only under exclusive campaign lock. No dispatched attempt is released."""
+        if (self.root / "reservations.json").is_file():
+            with transaction(self.root, "reservations", {}) as state:
+                if state["config"] != self.config:
+                    raise ValueError("Changed campaign budget")
+                for key, item in list(state["attempts"].items()):
+                    if item["status"] == "preflight":
+                        state.setdefault("unsent", []).append(key)
+                        del state["attempts"][key]
 
     def call(
         self,
@@ -86,6 +101,9 @@ class Ledger:
                 ):
                     raise ValueError("Arm ceiling")
                 slots[slot] = {"arm": arm, "resource": resource, "logical": logical, "key": key}
+            while attempts.get(key, {}).get("status") == "refused":
+                key = digest([key, "retry"])
+            slots[slot]["key"] = key
             new = key not in attempts
             if new:
                 if (
@@ -109,11 +127,13 @@ class Ledger:
                     response = send(dispatch)
                     if read_json(self.root / "reservations.json")["attempts"][key]["status"] != "pending":
                         raise Pending("Missing dispatch receipt")
-                except BaseException:
+                except BaseException as exc:
                     with transaction(self.root, "reservations", initial) as state:
                         if state["attempts"][key]["status"] == "preflight":
                             state.setdefault("unsent", []).append(key)
                             del state["attempts"][key]
+                        elif isinstance(exc, Refused):
+                            state["attempts"][key]["status"] = "refused"
                     raise
             else:
                 response = send()

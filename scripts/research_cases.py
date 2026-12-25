@@ -197,13 +197,21 @@ class SampleView:
         return {"ai_draft": self.samples[alias], "metadata": {"genre": None, "era": None}}
 
 
+def composition_status(adapter):
+    from scripts.sealed_exclusion import INDEX, Exclusion
+    if not local(adapter.root, INDEX).is_file():
+        return "disabled_missing_sealed_exclusion_index"
+    Exclusion(adapter.root)
+    return "sealed_available_in_loop"
+
+
 def rehearsal_round(adapter, panels):
     from scripts.evolution import _samples
     view = SampleView(adapter, panels["exploration"])
     proposal = _samples(view, sorted(view.samples))
-    # Legacy composition scans both splits. No fallback to unsealed exports.
+    # One-shot previews never compose. The continuous driver verifies the pinned index.
     return dict(proposal_samples=len(proposal), retrieval=[], references=[],
-                composition="disabled_missing_sealed_exclusion_index",
+                composition=composition_status(adapter),
                 reflection={"status": "offline_no_observations", "lessons": []})
 
 
@@ -233,7 +241,7 @@ def feedback_round(adapter, folder, panels, index, report, *, reflector=None):
     feedback = payload["recent_and_top_results"]
     # Persist only the public feedback and a digest of the private prompt inputs.
     result = {**report, "proposal_samples": len(sample), "proposal_digest": digest(payload),
-              "feedback": feedback, "references": [], "composition": "disabled_missing_sealed_exclusion_index"}
+              "feedback": feedback, "references": [], "composition": composition_status(adapter)}
     if local(round_root, "summary.json").exists():
         memory.prepare_reflection(adapter, round_root, store)
     memory.pending_reflections(adapter, store, reflector=reflector)
@@ -318,7 +326,11 @@ def rehearse(adapter, args, dev):
             if diagnostics:
                 expected = feedback_round(adapter, folder, panels, index, report)
             if path.exists():
-                if digest(read_json(path)) != digest(expected):
+                prior = read_json(path)
+                # Availability in old one-shot reports describes the original machine.
+                if prior.get("composition") == "disabled_missing_sealed_exclusion_index":
+                    expected = dict(expected, composition=prior["composition"])
+                if digest(prior) != digest(expected):
                     raise ValueError("Changed rehearsal report")
             else:
                 write_json(path, expected)

@@ -425,3 +425,24 @@ def mechanical_check(repairs, controls):
     return all(expected != old and new == expected for expected, old, new in repairs.values()) and all(
         expected == old == new for expected, old, new in controls.values()
     )
+
+
+POLICY_SOURCE = """def decide(view):
+    choices = view['choices']
+    if view['priority'] == 'meaning' and 'temperature' in choices:
+        return 'temperature'
+    return choices[0]
+"""
+
+
+def loop_select(branch, history, choices):
+    """Evolvable decision and policy programs have no mutable host references."""
+    from scripts.research_decision import loop_observations
+    data = {"history": loop_observations(history)[-16:], "choices": sorted(choices)}
+    priority = isolated(branch["decision"], data)
+    if priority not in ("meaning", "coverage", "quality", "efficiency"):
+        raise ValueError("Unexpected priority")
+    lever = isolated(branch["policy"], dict(data, priority=priority))
+    if not isinstance(lever, str) or lever not in choices:
+        raise ValueError("Unapproved policy action")
+    return lever

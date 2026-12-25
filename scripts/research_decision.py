@@ -193,3 +193,21 @@ def decide(active, observations, caps, retired=()):
         "alternatives": alternatives,
         "reason": "unique_supported_test",
     }
+
+
+def loop_observations(history):
+    """Preserve the complete matched denominator, including uncertainty and abstention."""
+    unique = {}
+    for result in history:
+        k = (result["round"], result["arm"])
+        if k in unique and unique[k] != result:
+            raise ValueError("Contradictory round summary")
+        unique[k] = result
+    return [unique[k] for k in sorted(unique)]
+
+
+# Mutable research code is data. Only the networkless policy worker executes it.
+DECISION_SOURCE = """def decide(view):
+    failures = sum(r['fidelity'] + r['uncertain'] for r in view['history'])
+    return 'meaning' if failures else 'coverage'
+"""

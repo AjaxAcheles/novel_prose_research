@@ -133,6 +133,29 @@ function renderProcesses(procs, phase3, activity, experience, nowSec) {
     }));
   }
 
+  const box = byId("loop-status");
+  const loop = experience?.loop;
+  box.hidden = !loop;
+  if (loop) {
+    const { caps, usage, counts } = loop;
+    const why = { temperature: "sampling and drift", calls: "second prose pass", recovery: "selective recovery",
+      validator: "anchor validation", selector: "target ranking", filter: "span filtering", instruction: "craft direction",
+      writer: "writer comparison", selection: "target coverage", confirmation: "independent replication", none: "preparing" };
+    const state = loop.finished ? "complete" : loop.action === "pause" ? "paused" : "last checkpoint";
+    const runtime = state === "last checkpoint" ? Math.max(loop.elapsed, nowSec - loop.started) : loop.elapsed;
+    const change = loop.lever === "temperature" ? loop.temperature : loop.lever === "calls" ? loop.calls : null;
+    box.replaceChildren(
+      element("strong", (loop.offline ? "Offline simulation" : "Sealed rewriting") + " · round " + loop.round +
+        " · " + state + " · " + elapsed(runtime)),
+      element("p", why[loop.lever] + (change ? " " + change.join(" → ") : "") + " · " + loop.action + " · " + loop.reason.replaceAll("_", " ")),
+      element("p", loop.mode.replaceAll("_", " ") + (loop.confirming ? " · confirming" : "") +
+        " · remaining " + loop.remaining + " · lessons +" + loop.experience_delta + " · pending " + loop.pending),
+      element("p", ["writer", "judge", "research"].map(k => k + " " + usage[k] + "/" + caps[k]).join(" · ")),
+      element("p", "Fidelity rejected " + counts.fidelity + " · uncertain " + counts.fidelity_uncertain +
+        " · literary " + counts.literary + " · skipped " + counts.skipped + " · other " +
+        (counts.constraints + counts.diversity + counts.input_conflict + counts.unjudged))
+    );
+  }
   const trace = byId("policy-trace");
   const policy = experience?.policy;
   trace.hidden = !policy;

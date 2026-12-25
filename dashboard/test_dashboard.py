@@ -340,3 +340,21 @@ def test_policy_redaction(tmp_path):
     row["action"] = TOKEN
     report.write_text(json.dumps(data))
     assert "policy" not in collector.experience_summary()
+
+
+def test_sealed_live_loop_public_fields(tmp_path):
+    folder="runs/novel_prose/rewrite-research/new-rd"
+    status=dict(version="sealed-loop-v1",started=100,elapsed=3,round=4,pending=1,remaining=0,
+                experience_delta=1,mode="exploration_mode",reason="quota",action="pause",offline=False,
+                lever="temperature",usage=dict(research=5,judge=4,writer=10),
+                caps=dict(research=6,judge=12,writer=15),counts=dict(fidelity=3,fidelity_uncertain=1,
+                skipped=6,private="private text"),hypothesis="private text")
+    collector=Collector(tmp_path)
+    write(tmp_path,folder+"/loop-status.json",json.dumps(status))
+    result=collector.experience_summary()["loop"]
+    assert result["reason"]=="quota" and result["usage"]["writer"]==10
+    assert result["counts"]["fidelity_uncertain"]==1
+    assert "private" not in json.dumps(result)
+    for corrupt in [dict(reason="never export untrusted text"),dict(usage=[]),dict(lever="unknown")]:
+        write(tmp_path,folder+"/loop-status.json",json.dumps(status|corrupt))
+        assert "loop" not in collector.experience_summary()
