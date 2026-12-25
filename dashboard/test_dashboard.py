@@ -358,3 +358,16 @@ def test_sealed_live_loop_public_fields(tmp_path):
     for corrupt in [dict(reason="never export untrusted text"),dict(usage=[]),dict(lever="unknown")]:
         write(tmp_path,folder+"/loop-status.json",json.dumps(status|corrupt))
         assert "loop" not in collector.experience_summary()
+
+
+def test_v3_independent_campaign_paths_redact_status(tmp_path):
+    status = dict(version="sealed-loop-v3", started=1, elapsed=1, round=5, pending=0, remaining=0,
+                  experience_delta=1, mode="exploration_mode", reason="two_losses", action="rollback",
+                  lever="calls", usage={}, caps={}, counts={}, private="hidden",
+                  dispatch=dict(in_flight_reservations=0, completed_dispatches=53, refused_dispatches=1))
+    for subdir in ("rehearsal","live-screen"):
+        folder="runs/rewrite-research/rd-v2/"+subdir+"/demo"
+        write(tmp_path,folder+"/loop-status.json",json.dumps(status|dict(offline=subdir=="rehearsal")))
+        value=Collector(tmp_path).experience_summary()["loop"]
+        assert value["dispatch"]["completed_dispatches"]==53
+        assert "hidden" not in json.dumps(value)

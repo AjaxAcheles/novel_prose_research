@@ -464,7 +464,7 @@ class Collector:
 
     def _loop_status(self, folder):
         value, stamp = self._read(folder / "loop-status.json", 8192, json.loads)
-        if not isinstance(value, dict) or value.get("version") not in ("sealed-loop-v1","sealed-loop-v2"):
+        if not isinstance(value, dict) or value.get("version") not in ("sealed-loop-v1","sealed-loop-v2","sealed-loop-v3"):
             return None
         choices = {
             "action": "start design screen reflect keep retire rollback provisional explore pause",
@@ -487,7 +487,7 @@ class Collector:
                 fields = ("writer", "judge", "research") if key != "counts" else (
                     "literary", "fidelity", "fidelity_uncertain", "skipped", "constraints", "diversity", "input_conflict", "unjudged")
                 result[key] = {k: count(value[key].get(k, 0)) for k in fields}
-            if value["version"]=="sealed-loop-v2":
+            if value["version"] in ("sealed-loop-v2","sealed-loop-v3"):
                 result["dispatch"] = {k:count(value["dispatch"][k]) for k in
                                       ("in_flight_reservations","completed_dispatches","refused_dispatches")}
             for name, lo, hi in (("temperature", .2, .9), ("calls", 0, 2)):
@@ -507,7 +507,10 @@ class Collector:
         updated = max((t for t in (md_mtime, rec_mtime) if t is not None), default=None)
         result = {"records": rec_count or 0, "updated": updated}
         latest = -1
-        for folder in self._children("runs/novel_prose/rewrite-research", re.compile(r"[A-Za-z0-9_-]{1,64}"), directories=True):
+        roots = ("runs/novel_prose/rewrite-research", "runs/rewrite-research/rd-v2/live-screen",
+                 "runs/rewrite-research/rd-v2/rehearsal")
+        for folder in (p for base in roots for p in
+                       self._children(base, re.compile(r"[A-Za-z0-9_-]{1,64}"), directories=True)):
             current = self._loop_status(folder)
             if current and current["updated"] > result.get("loop", {}).get("updated", -1):
                 result["loop"] = current

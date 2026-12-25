@@ -13,6 +13,7 @@ from scripts import research_cases as cases
 from scripts import research_evidence as evidence
 from scripts import research_signals as quality
 from scripts import research_editor as editor
+from scripts import research_v3 as v3
 from scripts import research_rehearsal as sim
 from scripts import story_contract as story
 from scripts import writer_providers as providers
@@ -188,9 +189,11 @@ def run(bus, index, scenes, explore, reserve, started):
     cfg = bus.config
     shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
     evidence.seed(shared, index)
-    global_store = root if bus.simulator else local(root.parent, "_daily")
+    if cfg["version"] == v3.VERSION:
+        v3.import_lessons(shared, index)
+    global_store = root if bus.simulator else local(v3.authority(root, cfg), "_daily")
     status = dict(
-        version=VERSION,
+        version=cfg["version"],
         offline=cfg["offline"],
         round=0,
         action="start",
@@ -475,6 +478,13 @@ def campaign(adapter, args, dev):
             k: dict(v, **{axis: by_id.get(v["book"], {}).get(axis, "") for axis in ("genre", "era")})
             for k, v in scenes.items()
         }
+    registered = len(reserve)
+    # Track A confirmation consumes whole components, including other exports.
+    # Preserve the historical registry counts but never reassign spent groups.
+    spent = source and (v3.BASE / "track-a/exposed.lock").exists()
+    if spent:
+        reserve = []
+        scenes = {k: row for k, row in scenes.items() if k in explore or row["control"]}
     cfg = config(args, dev if not args.offline_loop else {t: s["revision"] for t, s in scenes.items()})
     if not args.offline_loop and not source:
         # Favor targetable assignments, retaining the rest for coverage experiments.
@@ -489,6 +499,11 @@ def campaign(adapter, args, dev):
         raise ValueError("Insufficient exploration panel")
     cfg.update(explore=digest(explore), reserve=digest(reserve))
     root = local(adapter.root, "runs/novel_prose/rewrite-research/" + args.campaign_id)
+    if getattr(args,"rd_v2",False):
+        v3.bind(cfg, registered)
+        if root.exists():
+            raise ValueError("Campaign ID used in historical namespace")
+        root = v3.root_for(args.campaign_id,cfg["offline"])
     if args.resume != root.exists():
         raise ValueError("Use --resume only for an existing campaign")
     if args.resume and (
@@ -496,14 +511,21 @@ def campaign(adapter, args, dev):
     ):
         raise ValueError("Campaign binding changed")
     if args.dry_run:
-        print(json.dumps(dict(config=cfg, available=len(explore), registered=len(reserve))))
+        receipt=dict(config=cfg,available=len(explore),registered=registered,remaining=len(reserve))
+        if cfg["version"]==v3.VERSION:
+            receipt["branches"]={k:dict(calls=r["calls"],temperature=r["temperature"],writer=r["writer"])
+                                 for k,r in v3.portfolio(cfg).items()}
+            receipt["output"]=str(root.relative_to(adapter.root))
+        print(json.dumps(receipt))
         return 0
     if not args.offline_loop:
         for writer in cfg["writers"]:
             require_probe(writer)
-        holds = local(root.parent, "writer-holds.json")
+        holds = local(v3.authority(root,cfg), "writer-holds.json")
         if holds.exists() and set(read_json(holds)).intersection(cfg["writers"]):
             raise ValueError("Unavailable writer in allowlist")
+        if cfg["version"]==v3.VERSION:
+            v3.live_gate(cfg,args.resume)
     probe_isolation()
     root.mkdir(mode=0o700, parents=True, exist_ok=args.resume)
     with local(root, "campaign.lock").open("a") as lock:

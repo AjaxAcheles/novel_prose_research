@@ -135,6 +135,10 @@ def request(inputs, targets, instruction, prior=None):
 
 def execute(bus, task, inputs, recipe):
     check_recipe(recipe, bus.config["writers"])
+    if (bus.config.get("version") == "sealed-loop-v3" and not recipe.get("program")
+            and recipe.get("paradigm") in ("hybrid","algorithmic","classifier")):
+        from scripts.research_v3 import execute_cpu
+        return execute_cpu(bus,task,inputs,recipe)
     return (
         systems.execute(bus, task, inputs, systems.SUPPLEMENT | recipe)
         if "paradigm" in recipe
@@ -142,7 +146,7 @@ def execute(bus, task, inputs, recipe):
     )
 
 
-def execute_slots(bus, task, inputs, recipe):
+def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None):
     import subprocess
 
     draft = inputs["ai_draft"]
@@ -151,9 +155,9 @@ def execute_slots(bus, task, inputs, recipe):
     selection = recipe["selection"]
     if recipe.get("paradigm") == "hybrid" and selection == "baseline":
         selection = "broad"
-    original = revision.request(**inputs, selection=selection)[0]
+    original = ranked if ranked is not None else revision.request(**inputs, selection=selection)[0]
     selected = choose(recipe["selector"], [draft[a:b] for a, b in original])
-    if recipe.get("paradigm") == "hybrid" or recipe.get("program"):
+    if ranked is None and (recipe.get("paradigm") == "hybrid" or recipe.get("program")):
         try:
             rank = systems.program(
                 recipe, inputs, "rank", items=[draft[slice(*original[i])] for i in selected]
@@ -250,8 +254,8 @@ def execute_slots(bus, task, inputs, recipe):
         attempts=attempts,
         llm_calls=len(attempts),
         local_cpu_seconds=elapsed + time.monotonic() - start,
-        raw_edit=_edit_ratio(draft, splice(raw)),
-        retained_edit=_edit_ratio(draft, rewritten),
+        raw_edit=_edit_ratio(original_draft or draft, splice(raw)),
+        retained_edit=_edit_ratio(original_draft or draft, rewritten),
         selected=len(targets),
         accepted=len(output["applied"]),
         coverage=sum(b - a for a, b in targets) / len(draft),

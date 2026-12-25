@@ -86,6 +86,7 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("--first-lever", choices=("temperature", "auto", "portfolio"))
     g.add_argument("--edit-source", choices=("lamp","helpsteer3","iterater-doc","iterater-sent"))
     g.add_argument("--offline-loop", action="store_true")
+    g.add_argument("--rd-v2", action="store_true", help="sealed-loop-v3 CPU portfolio and isolated outputs")
     g.add_argument("--rounds", type=int, default=None, help="novel_prose only: finite round count")
     g.add_argument("--mini-dev-only", action="store_true", help="novel_prose only: screen six scenes and finish")
     g.add_argument("--proposer-timeout", type=int, default=900, help="novel_prose isolated Codex call timeout")
@@ -161,7 +162,7 @@ def _main(args: argparse.Namespace) -> int:
                                              args.rehearse_matched, args.verify_rewriting, args.cost_manifest)):
             raise ValueError("Continuous research requires the standalone sealed rewriting path")
     elif any(x is not None for x in (args.max_writer_calls, args.max_judge_calls, args.max_proposer_calls,
-             args.daily_writer_calls, args.wall_seconds, args.screen_size, args.free_writer, args.first_lever, args.edit_source)) or args.offline_loop:
+             args.daily_writer_calls, args.wall_seconds, args.screen_size, args.free_writer, args.first_lever, args.edit_source)) or args.offline_loop or args.rd_v2:
         raise ValueError("Loop settings require --rewrite-research --continuous")
     if args.live_matched and (not args.rewrite_research or args.verify_policy or args.verify_rewriting
                               or args.rehearse_matched or args.import_diagnostics or args.rounds != 1):

@@ -26,6 +26,8 @@ class Pause(Exception):
 
 class Transport:
     def __init__(self, root, contract, deadline, simulator=None):
+        from scripts.research_v3 import authority
+        self.authority = authority(root, contract)
         self.root, self.config, self.deadline, self.simulator = root, contract, deadline, simulator
         if contract["offline"] != (simulator is not None):
             raise ValueError("Mixed transport")
@@ -65,7 +67,7 @@ class Transport:
 
     def reserve_day(self, key):
         today = datetime.now(timezone.utc).date().isoformat()
-        folder = self.root if self.simulator else local(self.root.parent, "_daily")
+        folder = self.root if self.simulator else local(self.authority, "_daily")
         with transaction(folder, today, {"ids": [], "limit": self.config["daily"]}) as state:
             if state["limit"] != self.config["daily"] or (
                 key not in state["ids"] and len(state["ids"]) >= state["limit"]
@@ -134,7 +136,7 @@ class Transport:
                             else "delivery"
                         )
                         if reason == "unavailable":
-                            with transaction(self.root.parent, "writer-holds", {}) as held:
+                            with transaction(self.authority, "writer-holds", {}) as held:
                                 held[model] = reason
                         raise Pause(reason) from e
                     raise Pause("delivery" if dispatched else "route") from e
@@ -225,7 +227,7 @@ class Transport:
         ):
             raise ValueError("Writer scope")
         if not self.simulator:
-            path = local(self.root.parent, "writer-holds.json")
+            path = local(self.authority, "writer-holds.json")
             if path.exists() and recipe["writer"] in read_json(path):
                 raise Pause("unavailable")
         return self.request(
