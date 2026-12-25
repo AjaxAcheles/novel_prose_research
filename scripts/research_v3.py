@@ -115,7 +115,8 @@ def execute_cpu(bus, task, inputs, recipe):
             bus, task, prepared, recipe, ranked=targets, original_draft=draft
         )
         row["local_cpu_seconds"] += stats["preparation_seconds"]
-        row["diagnostics"].update(stats)
+        row["diagnostics"].update(stats, cpu_preclean_applied=stats["preclean_edits"],
+                                  writer_accepted_targets=row["accepted"])
         row["accepted"] += stats["preclean_edits"]
         if row["retained_edit"] and row["outcome"] in (
             "unchanged",

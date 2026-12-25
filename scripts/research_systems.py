@@ -60,6 +60,23 @@ def connected(inputs, instruction, prior=None, *, repair=False):
     return prompt + "\n\n" + json.dumps(body, ensure_ascii=False), len(body["ai_draft"].split())
 
 
+def degeneration(text):
+    """Detect sustained runs and repeated long blocks. Allow brief rhetorical repetition."""
+    words = re.findall(r"[^\W_]+", text.casefold())
+    for width in range(1, min(13, len(words)//3+1)):
+        run = 0
+        for i in range(width, len(words)):
+            run = run + 1 if words[i] == words[i-width] else 0
+            if run + width >= max(9 if width == 1 else 16, width * 3):
+                return True
+    seen = {}
+    for i in range(len(words)-23):
+        phrase = tuple(words[i:i+24])
+        if i - seen.setdefault(phrase, i) >= 24:
+            return True
+    return False
+
+
 def validate_full(text, draft):
     if not isinstance(text, str) or not text.strip() or len(text) > 2 * len(draft):
         return False
@@ -112,13 +129,16 @@ def execute(bus, task, data, recipe):
         elapsed += time.monotonic() - started
         reply = bus.write(task, recipe, prompt, words, i)
         started = time.monotonic()
-        ok = validate_full(reply, draft)
+        looped = degeneration(reply)
+        ok = not looped and validate_full(reply, draft)
         attempts.append(
             dict(
                 index=i,
                 prompt=digest(prompt),
                 response=digest(reply),
-                status="complete" if ok else "malformed",
+                status="complete" if ok else "degeneration" if looped else "malformed",
+                attempted_words=len(reply.split()),
+                attempted_chars=len(reply),
             )
         )
         if not ok:
@@ -165,13 +185,17 @@ def execute(bus, task, data, recipe):
         selected=1,
         accepted=int(changed),
         coverage=1.0,
-        outcome="invalid" if malformed else "rewrite" if changed else "veto" if veto else "unchanged",
+        outcome="degeneration" if attempts and attempts[-1]["status"]=="degeneration" else "invalid" if malformed else "rewrite" if changed else "veto" if veto else "unchanged",
         diagnostics=dict(
             echo_targets=int(not malformed and raw == draft and bool(attempts)),
             cross_span_copy=0,
             formatting=0,
             complete_replies=len(replies),
             malformed_or_truncated_replies=malformed,
+            attempted_chars=sum(t["attempted_chars"] for t in attempts),
+            attempted_words=sum(t["attempted_words"] for t in attempts),
+            degeneration=sum(t["status"]=="degeneration" for t in attempts),
+            writer_accepted_targets=int(changed and bool(attempts)),
             validator_vetoes=veto,
         ),
     )

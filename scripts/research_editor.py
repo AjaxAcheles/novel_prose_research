@@ -101,14 +101,18 @@ def _anchors():
     return module.protected_sentence_anchors
 
 
-def compatible(original, new, validator):
+def anchor_match(original, new, validator):
     # Load the unmodified seed validator alongside the shared edit policy.
     anchors = _anchors()
     if validator == "spatial":
         # Only the literal physical binding idiom. Numerical approximations remain protected.
         original = re.sub(r"\b(tied|wrapped|looped) around the (?=[a-z]+\b)", r"\1 on the ", original)
         new = re.sub(r"\b(tied|wrapped|looped) around the (?=[a-z]+\b)", r"\1 on the ", new)
-    return 0.7 <= len(new.split()) / max(len(original.split()), 1) <= 1.3 and anchors(original, new)
+    return anchors(original, new)
+
+
+def compatible(original, new, validator):
+    return 0.7 <= len(new.split()) / max(len(original.split()), 1) <= 1.3 and anchor_match(original, new, validator)
 
 
 def risk(source, text):
@@ -175,7 +179,8 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None)
         answer = bus.write(task, recipe, prompt, count, n)
         status, parts = revision.parse(answer, targets)
-        attempts.append(dict(index=n, prompt=digest(prompt), response=digest(answer), status=status))
+        attempts.append(dict(index=n, prompt=digest(prompt), response=digest(answer), status=status,
+                             attempted_chars=len(answer), attempted_words=len(answer.split())))
         if status != "complete" or any(len(x) > 1300 for x in parts):
             break
         replies.append(parts)
@@ -187,6 +192,7 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         complete_replies=len(replies),
         malformed_or_truncated_replies=len(attempts) - len(replies),
     )
+    rejected = []
     options = []
     edits = []
     raw = []
@@ -201,16 +207,20 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
             candidates = candidates[-1:] if len(replies) == recipe["calls"] else []
         for index, parts in reversed(candidates):
             part = parts[i]
+            reasons = []
             reason = revision_copy(draft, a, b, part)
             if reason:
                 stats["echo_targets" if reason == "exact_echo" else reason] += 1
-                continue
-            if not compatible(text, part, recipe["validator"]):
-                rule = "anchors" if 0.7 <= len(part.split()) / max(1, len(text.split())) <= 1.3 else "length"
-                veto[rule] += 1
-                continue
+                reasons.append(reason)
+            if not 0.7 <= len(part.split()) / max(1,len(text.split())) <= 1.3:
+                reasons.append("length")
+            if not anchor_match(text, part, recipe["validator"]):
+                reasons.append("anchors")
             if recipe["recovery"] != "single" and risk(text, part):
-                veto["protected_sequence"] += 1
+                reasons.append("protected_sequence")
+            if reasons:
+                veto.update(r for r in reasons if r != reason)
+                rejected.append(dict(target=i+1, call=index, reasons=reasons))
                 continue
             options.append(
                 dict(
@@ -245,7 +255,18 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         veto["candidate_filter"] += len(options) - len(edits)
     if len(output["applied"]) < len(edits):
         veto["host_policy"] += len(edits) - len(output["applied"])
-    stats["validator_vetoes"] = dict(veto)
+    ids = {a:i+1 for i,(a,_) in enumerate(targets)}
+    for choice in options:
+        if choice not in edits:
+            rejected.append(dict(target=ids[choice["start"]], call=choice["call_index"], reasons=["candidate_filter"]))
+    for choice in output["alternatives"]:
+        if choice["status"]=="rejected":
+            rejected.append(dict(target=ids[choice["start"]], call=choice["call_index"], reasons=["host_policy",choice["reason"]]))
+    stats.update(validator_vetoes=dict(veto), target_vetoes=rejected,
+                 rejected_targets=len({r["target"] for r in rejected} - {ids[e["start"]] for e in output["applied"]}),
+                 attempted_words=sum(a["attempted_words"] for a in attempts),
+                 attempted_chars=sum(a["attempted_chars"] for a in attempts),
+                 writer_accepted_targets=len(output["applied"]))
     # Preserve exact sealed-loop-v1 result shapes for historical offline replay.
     extra = {} if bus.config.get("version") == "sealed-loop-v1" else {"diagnostics": stats}
     return dict(

@@ -32,9 +32,15 @@ def diagnostics(rows):
             "malformed_or_truncated_replies",
             "formatting",
             "complete_replies",
+            "cpu_preclean_applied",
+            "writer_accepted_targets",
+            "attempted_words",
+            "attempted_chars",
+            "degeneration",
         ):
             counts[k] += stats.get(k, 0)
         veto.update(stats.get("validator_vetoes", {}))
+        counts["rejected_targets"] += stats.get("rejected_targets",sum(stats.get("validator_vetoes",{}).values()))
         counts["selected_targets"] += r.get("selected", 0)
         counts["applied_edits"] += r.get("accepted", 0)
         counts["calls_used"] += r["llm_calls"]
@@ -153,7 +159,7 @@ def remember(store, index, record, report):
     for item in refs:
         h = item["observation"]
         if h["fidelity"] or h["uncertain"] or h["skips"] or h["errors"]:
-            veto = sum(h["validator_vetoes"].values())
+            veto = h.get("rejected_targets",sum(h["validator_vetoes"].values()))
             axes = sorted(h["fidelity_failures"]["introduced"])
             lesson = (
                 f"{h['assigned']} assignments, {h['echo_targets']} echoes, {veto} vetoes, "

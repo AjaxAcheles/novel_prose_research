@@ -36,6 +36,8 @@ def propose(bus, index, state, lessons):
         lessons=lessons,
         writers=bus.config["writers"],
         retired=state["retired"][-12:],
+        retired_harm=state.get("retired_harm", [])[-12:],
+        retired_untested=state.get("retired_untested", [])[-12:],
         instructions=INSTRUCTIONS,
     )
     fixed = bus.round == 1 and bus.config["first"] == "temperature"
@@ -320,10 +322,32 @@ def advance(state, arms, rows, plan, history, confirmation=False):
     from copy import deepcopy
 
     new = deepcopy(state)
-    new["history"] = decision.loop_observations(state["history"] + history)
     new["successor"] = plan.get("successor", state["successor"])
     new["pending"] = None
     outcomes = {a: compare(rows["base"], r) for a, r in rows.items() if a not in ("base", "monitor")}
+    # A missing comparison is not a literary loss. Keep only demonstrated
+    # harm on the hard exclusion list. Still report abstention to the policy.
+    for name, result in outcomes.items():
+        if name == "monitor" or result["research"]:
+            continue
+        patch = {k:v for k,v in arms[name].items() if arms["base"][k]!=v}
+        token = direction(arms["base"],patch)
+        proven = any(r["judge"]["gate"]=="fidelity" or r.get("control_regression")
+                     for r in rows[name].values())
+        if proven or not result["failed"] and (result["harm"] or result["gain"]<0):
+            category = "retired_harm"
+            if token not in new["retired"]:
+                new["retired"].append(token)
+        elif result["failed"]:
+            category = "retired_untested"
+        else:
+            continue
+        if token not in new.setdefault(category, []):
+            new[category].append(token)
+        for observation in history:
+            if observation["arm"]==name:
+                observation["retirement"]=category
+    new["history"] = decision.loop_observations(state["history"] + history)
     if not confirmation and "incumbent" not in rows:
         # The two procedures selected the same edit. No evidence for a policy change.
         plan = plan | dict(branch=state["active"])
@@ -351,12 +375,6 @@ def advance(state, arms, rows, plan, history, confirmation=False):
         relative = compare(rows["incumbent"], rows["challenger"])
         if relative["harm"] or (relative["gain"] < 2 and (confirmation or not relative["research"])):
             plan = plan | dict(branch=state["active"])
-    for a, r in outcomes.items():
-        if a != "monitor" and not r["research"] and (r["failed"] or r["harm"] or r["gain"] < 0):
-            patch = {k: v for k, v in arms[a].items() if arms["base"][k] != v}
-            token = direction(arms["base"], patch)
-            if token not in new["retired"]:
-                new["retired"].append(token)
     viable = [
         a
         for a, r in outcomes.items()
