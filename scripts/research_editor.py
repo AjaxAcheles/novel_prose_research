@@ -1,5 +1,6 @@
-"""The host builds every request and splice. Isolated code only selects indices."""
+"""The host controls requests and splices. CPU editors can also return complete prose."""
 
+from collections import Counter
 import json
 import re
 import time
@@ -8,6 +9,7 @@ from functools import lru_cache
 from sandbox.edit_policy import revision_copy, select_edits, source_id
 from scripts import research_decision as decision
 from scripts import research_policy as policy
+from scripts import research_systems as systems
 from scripts.evolution import _edit_ratio
 from scripts.prose_common import read_json, write_json
 from scripts.provisional_seed import revision
@@ -26,8 +28,8 @@ BASE = dict(
     selector=ALL,
     filter=ALL,
 )
-INV = ("selection", "validator", "recovery", "selector", "filter")
-DOM = ("temperature", "calls", "writer", "instruction")
+INV = ("program", "selection", "validator", "recovery", "selector", "filter")
+DOM = ("paradigm", "temperature", "calls", "writer", "instruction")
 INSTRUCTIONS = decision.INSTRUCTIONS | {
     "concrete": "Use concrete verbs and varied clause rhythm. Protect every cause, motive and epistemic qualification.",
     "voice": "Bring the narration closer to its viewpoint. Preserve tense and keep every action and intention distinct.",
@@ -37,11 +39,17 @@ INSTRUCTIONS = decision.INSTRUCTIONS | {
 def check_recipe(recipe, writers):
     if (
         not isinstance(recipe, dict)
-        or recipe.keys() != BASE.keys()
+        or recipe.keys() not in (BASE.keys(), (BASE | systems.SUPPLEMENT).keys())
+        or not isinstance(recipe.get("program", ""), str)
+        or len(recipe.get("program", "").encode()) > 12000
+        or not isinstance(recipe.get("paradigm", "slots"), str)
+        or recipe.get("paradigm", "slots") not in systems.BUDGETS
         or type(recipe["temperature"]) not in (int, float)
         or not 0.2 <= recipe["temperature"] <= 0.9
         or type(recipe["calls"]) is not int
-        or recipe["calls"] not in (1, 2)
+        or recipe["calls"] not in systems.BUDGETS[recipe.get("paradigm", "slots")]
+        or recipe.get("paradigm") == "two_pass"
+        and (recipe["temperature"] != 0.9 or recipe["recovery"] == "best-of-two")
         or recipe["writer"] not in writers
         or recipe["selection"] not in revision.SELECTIONS
         or recipe["validator"] not in ("strict", "spatial")
@@ -113,7 +121,7 @@ def request(inputs, targets, instruction, prior=None):
     payload = dict(
         ai_draft=draft,
         context_before=inputs.get("context_before"),
-        outline=None,
+        outline=inputs.get("outline"),
         targets={f"P{i}": draft[a:b] for i, (a, b) in enumerate(targets, 1)},
     )
     prefix = revision.VERSION + "\n" + revision.RULES + " " + INSTRUCTIONS[instruction]
@@ -127,10 +135,32 @@ def request(inputs, targets, instruction, prior=None):
 
 def execute(bus, task, inputs, recipe):
     check_recipe(recipe, bus.config["writers"])
+    return (
+        systems.execute(bus, task, inputs, systems.SUPPLEMENT | recipe)
+        if "paradigm" in recipe
+        else execute_slots(bus, task, inputs, recipe)
+    )
+
+
+def execute_slots(bus, task, inputs, recipe):
+    import subprocess
+
     draft = inputs["ai_draft"]
     start = time.monotonic()
-    original = revision.request(**inputs, selection=recipe["selection"])[0]
+    # A hybrid must be able to discover weak sentences outside the seed regex.
+    selection = recipe["selection"]
+    if recipe.get("paradigm") == "hybrid" and selection == "baseline":
+        selection = "broad"
+    original = revision.request(**inputs, selection=selection)[0]
     selected = choose(recipe["selector"], [draft[a:b] for a, b in original])
+    if recipe.get("paradigm") == "hybrid" or recipe.get("program"):
+        try:
+            rank = systems.program(
+                recipe, inputs, "rank", items=[draft[slice(*original[i])] for i in selected]
+            )
+            selected = [selected[i] for i in rank]
+        except (ValueError, OSError, TypeError, subprocess.TimeoutExpired) as exc:
+            raise EditorError(0) from exc
     targets = [original[i] for i in selected]
     if len(targets) > 16 or len(set(targets)) != len(targets):
         raise EditorError(0)
@@ -145,6 +175,14 @@ def execute(bus, task, inputs, recipe):
         if status != "complete" or any(len(x) > 1300 for x in parts):
             break
         replies.append(parts)
+    veto = Counter()
+    stats = dict(
+        echo_targets=0,
+        cross_span_copy=0,
+        formatting=0,
+        complete_replies=len(replies),
+        malformed_or_truncated_replies=len(attempts) - len(replies),
+    )
     options = []
     edits = []
     raw = []
@@ -159,12 +197,16 @@ def execute(bus, task, inputs, recipe):
             candidates = candidates[-1:] if len(replies) == recipe["calls"] else []
         for index, parts in reversed(candidates):
             part = parts[i]
-            if (
-                revision_copy(draft, a, b, part)
-                or not compatible(text, part, recipe["validator"])
-                or recipe["recovery"] != "single"
-                and risk(text, part)
-            ):
+            reason = revision_copy(draft, a, b, part)
+            if reason:
+                stats["echo_targets" if reason == "exact_echo" else reason] += 1
+                continue
+            if not compatible(text, part, recipe["validator"]):
+                rule = "anchors" if 0.7 <= len(part.split()) / max(1, len(text.split())) <= 1.3 else "length"
+                veto[rule] += 1
+                continue
+            if recipe["recovery"] != "single" and risk(text, part):
+                veto["protected_sequence"] += 1
                 continue
             options.append(
                 dict(
@@ -195,7 +237,15 @@ def execute(bus, task, inputs, recipe):
 
     if splice(output["applied"]) != rewritten:
         raise ValueError("Splice mismatch")
+    if len(edits) < len(options):
+        veto["candidate_filter"] += len(options) - len(edits)
+    if len(output["applied"]) < len(edits):
+        veto["host_policy"] += len(edits) - len(output["applied"])
+    stats["validator_vetoes"] = dict(veto)
+    # Preserve exact sealed-loop-v1 result shapes for historical offline replay.
+    extra = {} if bus.config.get("version") == "sealed-loop-v1" else {"diagnostics": stats}
     return dict(
+        **extra,
         rewritten_text=rewritten,
         attempts=attempts,
         llm_calls=len(attempts),
@@ -245,7 +295,7 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
     for task in panel:
         bus.check()
         scene = scenes[task]
-        data = project_inputs(scene)
+        data = project_inputs(scene, supplied_outline=scene.get("outline"))
         path = local(root, "rollouts/" + task + ".json")
         binding = digest([identity, task, data, recipe, arm, bus.round])
         if path.exists():
@@ -291,7 +341,7 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
     for task, row in rows.items():
         bus.check()
         path = local(root, "evaluations/" + task + ".json")
-        data = project_inputs(scenes[task])
+        data = project_inputs(scenes[task], supplied_outline=scenes[task].get("outline"))
         result = row["result"]
         if path.exists():
             old = read_json(path)
@@ -329,6 +379,10 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 except InvalidModelReply:
                     j.update(gate="unjudged", reason="invalid_judge")
             row.update(judge=j, diversity=audit)
+            if bus.config.get("quality"):
+                from scripts import research_signals as quality
+
+                row["quality"] = quality.evaluate(row, scenes[task])
             write_json(path, row | dict(receipt=digest(row)))
         progress(row)
     return rows

@@ -10,6 +10,8 @@ from pathlib import Path
 from scripts import prose_experience as memory
 from scripts import research_branches as branches
 from scripts import research_cases as cases
+from scripts import research_evidence as evidence
+from scripts import research_signals as quality
 from scripts import research_editor as editor
 from scripts import research_rehearsal as sim
 from scripts import story_contract as story
@@ -21,7 +23,7 @@ from scripts.research_ledger import Pending, Refused, transaction
 from scripts.research_transport import Pause, Transport
 from scripts.sealed_exclusion import PIN, Exclusion
 
-VERSION = "sealed-loop-v1"
+VERSION = "sealed-loop-v2"
 PUBLIC = "loop-status.json"
 
 
@@ -39,8 +41,7 @@ def registry(adapter):
                 not t.startswith("dev/confirm-")
                 or scene["unavailable"]
                 or t in used
-                or proof
-                != {"pin": scene["revision"], "clearance": "independent-new-book-v1", "unused": True}
+                or proof != {"pin": scene["revision"], "clearance": "independent-new-book-v1", "unused": True}
             ):
                 raise ValueError("Invalid confirmation registration")
             fresh.append(t)
@@ -55,16 +56,13 @@ def registry(adapter):
 
 
 def config(args, dev):
-    caps = dict(
-        writer=args.max_writer_calls, judge=args.max_judge_calls, research=args.max_proposer_calls
-    )
+    caps = dict(writer=args.max_writer_calls, judge=args.max_judge_calls, research=args.max_proposer_calls)
     writers = args.free_writer or [providers.LIGHTNING]
     size = args.screen_size if args.screen_size is not None else (2 if args.offline_loop else 5)
     if (
         not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", args.campaign_id or "")
         or not all(
-            type(n) is int and n > 0
-            for n in [*caps.values(), args.daily_writer_calls, args.wall_seconds]
+            type(n) is int and n > 0 for n in [*caps.values(), args.daily_writer_calls, args.wall_seconds]
         )
         or args.interval_seconds < 0
         or not 2 <= size <= 16
@@ -94,8 +92,19 @@ def config(args, dev):
     return dict(
         version=VERSION,
         rubric=story.STORY_RUBRIC,
-        identity=story.evaluation_id(dev),
+        identity=digest(
+            [
+                story.evaluation_id(dev),
+                quality.VERSION,
+                quality.PROFILE_PIN,
+                quality.PIN,
+                getattr(args, "edit_source", None),
+                story.shadow_id(),
+            ]
+        ),
+        quality=quality.VERSION,
         campaign=args.campaign_id,
+        track=getattr(args, "edit_source", None) or "dev",
         offline=args.offline_loop,
         rounds=None if args.until_budget else args.rounds,
         daily=args.daily_writer_calls,
@@ -104,7 +113,7 @@ def config(args, dev):
         size=size,
         writers=writers,
         judge=story.JUDGE,
-        first=args.first_lever or "temperature",
+        first=args.first_lever or "auto",
         interval=args.interval_seconds,
         index=PIN,
         code=digest({str(p.relative_to(code)): p.read_text() for p in files}),
@@ -134,14 +143,14 @@ def reflect(bus, index, folder, store, history, plan, action, reason):
             rubric=story.STORY_RUBRIC,
             changes=plan["changes"][h["arm"]],
         )
-        citations.append(dict(id=digest(obs)[:20], observation=obs, family="hybrid"))
+        citations.append(dict(id=digest(obs)[:20], observation=obs, family=h.get("paradigm", "hybrid")))
     record = memory._record(folder, citations, [], status="pending")
     pending = memory._store_record(store, record)
     if pending["status"] == "complete":
         return pending
     bus.arm = "memory"
     bus.publish()
-    prompt = """Reflect on all screened branches, even if every editor failed or abstained. Only material wins count.
+    prompt = """Reflect on all screened branches, even if every editor failed or abstained. Separate procedural gains from confirmed literary gains. Never convert a skipped comparison to a tie.
 Treat skipped and uncertain as unjudged. Do not attribute bundled effects. Return a JSON array of
 {component,cue,lesson,confidence (high/medium/low),verdict (helped/hurt/no observed effect/confounded),
 citations (list of exact evidence IDs)}. Generic lessons only, no source text or names.\n"""
@@ -177,6 +186,8 @@ def run(bus, index, scenes, explore, reserve, started):
     root = bus.root
     store = local(root, "memory")
     cfg = bus.config
+    shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
+    evidence.seed(shared, index)
     global_store = root if bus.simulator else local(root.parent, "_daily")
     status = dict(
         version=VERSION,
@@ -203,6 +214,7 @@ def run(bus, index, scenes, explore, reserve, started):
             | dict(
                 elapsed=int(time.time() - started),
                 usage=bus.usage(),
+                dispatch=bus.dispatch_counts(),
                 pending=sum(r["status"] == "pending" for r in records),
                 mode=mode,
                 remaining=free,
@@ -220,7 +232,18 @@ def run(bus, index, scenes, explore, reserve, started):
 
     def step(n, state):
         folder = local(root, f"round-{n:06d}")
-        for name in ("base", "challenger", "incumbent", "monitor", "probe", "composed"):
+        for name in (
+            "base",
+            "challenger",
+            "incumbent",
+            "monitor",
+            "probe",
+            "composed",
+            "algorithmic",
+            "classifier",
+            "hybrid",
+            "two_pass",
+        ):
             for sub in ("rollouts/dev", "evaluations/dev"):
                 local(folder, name + "/" + sub)
         store.mkdir(exist_ok=True)
@@ -258,8 +281,15 @@ def run(bus, index, scenes, explore, reserve, started):
         if not set(tasks) <= set(eligible) or len(set(tasks)) != len(tasks) or len(tasks) < 2:
             raise ValueError("Unregistered panel")
 
+        def read_lessons():
+            family = state["active"]["editor"].get("paradigm", "hybrid")
+            recent = memory.retrieve(store, family)
+            carried = evidence.retrieve(shared, index, family)
+            return index.check(list({l["hash"]: l for l in recent + carried}.values()))
+
         def design():
-            lessons = index.check(memory.retrieve(store, "hybrid"))
+            # Another campaign can publish while a proposal is waiting on quota.
+            lessons = index.check(freeze(folder / "lessons.json", read_lessons))
             if confirm:
                 arms = dict(base=state["active"]["editor"], challenger=state["pending"]["editor"])
                 if "comparator" in state["pending"]:
@@ -273,9 +303,7 @@ def run(bus, index, scenes, explore, reserve, started):
                 arms, plan = branches.propose(bus, index, state, lessons)
             if state["previous"]:
                 arms["monitor"] = state["previous"]["editor"]
-            return dict(
-                arms=arms, plan=plan, lessons=lessons, parent=digest(state), panel=digest(sample)
-            )
+            return dict(arms=arms, plan=plan, lessons=lessons, parent=digest(state), panel=digest(sample))
 
         snapshot = freeze(folder / "snapshot.json", design)
         if snapshot["parent"] != digest(state) or snapshot["panel"] != digest(sample):
@@ -290,12 +318,13 @@ def run(bus, index, scenes, explore, reserve, started):
 
         def screen(a):
             controls[a] = editor.control_check(scenes[control])
-            rows[a] = editor.evaluate_arm(
-                bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress
-            )
+            rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress)
             summary = branches.summarize(n, a, rows[a])
+            summary.update(
+                freeze(folder / a / "dispatch.json", bus.dispatch_counts), paradigm=arms[a]["paradigm"]
+            )
             summary["changes"] = {
-                k: (digest(v)[:12] if k in ("selector", "filter") else v)
+                k: (digest(v)[:12] if k in ("selector", "filter", "program") else v)
                 for k, v in arms[a].items()
                 if arms["base"][k] != v
             }
@@ -305,9 +334,7 @@ def run(bus, index, scenes, explore, reserve, started):
             screen(a)
         if not confirm:
             bus.arm = "design"
-            merged = freeze(
-                folder / "composition.json", lambda: branches.compose(bus, index, arms, history)
-            )
+            merged = freeze(folder / "composition.json", lambda: branches.compose(bus, index, arms, history))
             if (
                 merged
                 and branches.direction(
@@ -321,15 +348,13 @@ def run(bus, index, scenes, explore, reserve, started):
         status.update(action="reflect", reason=reason)
         changes = {
             a: {
-                k: (digest(v)[:12] if k in ("selector", "filter") else v)
+                k: (digest(v)[:12] if k in ("selector", "filter", "program") else v)
                 for k, v in recipe.items()
                 if arms["base"][k] != v
             }
             for a, recipe in arms.items()
         }
-        record = reflect(
-            bus, index, folder, store, history, plan | dict(changes=changes), action, reason
-        )
+        record = reflect(bus, index, folder, store, history, plan | dict(changes=changes), action, reason)
         status.update(action=action, experience_delta=len(record["lessons"]), confirming=False)
         report = dict(
             round=n,
@@ -344,6 +369,7 @@ def run(bus, index, scenes, explore, reserve, started):
             memory=digest(record),
             next=new,
             usage=bus.usage(),
+            dispatch=bus.dispatch_counts(),
             counts=status["counts"],
             lever=plan["lever"],
             temperature=status["temperature"],
@@ -354,6 +380,7 @@ def run(bus, index, scenes, explore, reserve, started):
             if disk:
                 raise ValueError("Duplicate round")
             disk.update(report, receipt=digest(report))
+        evidence.remember(shared, index, record, report)
         publish()
         return new
 
@@ -369,6 +396,7 @@ def run(bus, index, scenes, explore, reserve, started):
                 saved_records = memory._read_records(store)
                 if len(saved_records) < n or digest(saved_records[n - 1]) != report["memory"]:
                     raise ValueError("Changed checkpoint experience")
+                evidence.remember(shared, index, saved_records[n - 1], report)
                 state = report["next"]
                 status.update(
                     round=n,
@@ -409,9 +437,7 @@ def run(bus, index, scenes, explore, reserve, started):
             else "delivery"
         )
         cooldown = (
-            0
-            if bus.simulator
-            else {"quota": 900, "route": 300, "codex": 300, "delivery": 300}.get(reason, 0)
+            0 if bus.simulator else {"quota": 900, "route": 300, "codex": 300, "delivery": 300}.get(reason, 0)
         )
         status.update(action="pause", reason=reason, retry_after=int(time.time() + cooldown))
         publish()
@@ -426,9 +452,31 @@ def campaign(adapter, args, dev):
     if not adapter.rewrite_research or dev != adapter.catalog() or not dev:
         raise ValueError("Sealed development only")
     index = Exclusion()
-    scenes, explore, reserve = sim.fixtures() if args.offline_loop else registry(adapter)
+    from scripts import research_data as data
+    from scripts.research_access import require_probe
+
+    metadata = data.verify_release()
+    quality.profile()
+    source = getattr(args, "edit_source", None)
+    if args.offline_loop and source:
+        raise ValueError("Simulation cannot claim real confirmations")
+    if source:
+        scenes, explore, reserve = data.panel(source)
+        if args.first_lever == "portfolio":
+            # Explicitly stratify the opening screen on baseline opportunity only.
+            # Preserve the remainder, and never reorder confirmation by targetability.
+            explore.sort(key=lambda t: not editor.revision.request(**cases.project_inputs(scenes[t]))[0])
+    elif args.offline_loop:
+        scenes, explore, reserve = sim.fixtures()
+    else:
+        scenes, explore, reserve = registry(adapter)
+        by_id = {r["book_id"]: r for r in metadata["inventory"] if r["split"] == "benchmark_dev"}
+        scenes = {
+            k: dict(v, **{axis: by_id.get(v["book"], {}).get(axis, "") for axis in ("genre", "era")})
+            for k, v in scenes.items()
+        }
     cfg = config(args, dev if not args.offline_loop else {t: s["revision"] for t, s in scenes.items()})
-    if not args.offline_loop:
+    if not args.offline_loop and not source:
         # Favor targetable assignments, retaining the rest for coverage experiments.
         explore.sort(key=lambda t: not editor.revision.request(**cases.project_inputs(scenes[t]))[0])
         if cfg["size"] == 5:
@@ -451,6 +499,8 @@ def campaign(adapter, args, dev):
         print(json.dumps(dict(config=cfg, available=len(explore), registered=len(reserve))))
         return 0
     if not args.offline_loop:
+        for writer in cfg["writers"]:
+            require_probe(writer)
         holds = local(root.parent, "writer-holds.json")
         if holds.exists() and set(read_json(holds)).intersection(cfg["writers"]):
             raise ValueError("Unavailable writer in allowlist")

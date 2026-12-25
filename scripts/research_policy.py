@@ -428,17 +428,30 @@ def mechanical_check(repairs, controls):
 
 
 POLICY_SOURCE = """def decide(view):
-    choices = view['choices']
-    if view['priority'] == 'meaning' and 'temperature' in choices:
-        return 'temperature'
-    return choices[0]
+    choices=view['choices']
+    order={
+        'meaning':['classifier','hybrid','two_pass','recovery','program','validator','temperature'],
+        'coverage':['whole_passage','hybrid','algorithmic','selection','selector','program','calls'],
+        'quality':['whole_passage','program','hybrid','instruction','filter','writer'],
+        'efficiency':['algorithmic','classifier','hybrid','filter','selection']
+    }[view['priority']]
+    for key in order:
+        if key in choices:
+            return key
+    return min(choices,key=lambda k:view['costs'][k])
 """
 
 
 def loop_select(branch, history, choices):
     """Evolvable decision and policy programs have no mutable host references."""
     from scripts.research_decision import loop_observations
-    data = {"history": loop_observations(history)[-16:], "choices": sorted(choices)}
+    if not isinstance(choices,dict) or not choices:
+        raise ValueError("Missing matched methods")
+    data = {"history": loop_observations(history)[-16:], "choices": sorted(choices),
+            "costs":{k:v["calls"] for k,v in choices.items()}}
+    # Deterministic byte bound, retaining the latest full summaries.
+    while len(data["history"])>1 and len(json.dumps(data).encode())>27000:
+        data["history"].pop(0)
     priority = isolated(branch["decision"], data)
     if priority not in ("meaning", "coverage", "quality", "efficiency"):
         raise ValueError("Unexpected priority")

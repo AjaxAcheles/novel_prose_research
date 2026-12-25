@@ -4,7 +4,9 @@ import json
 import subprocess
 
 from scripts import research_decision as decision
+from scripts.research_evidence import diagnostics
 from scripts import research_policy as policy
+from scripts import research_systems as systems
 from scripts.prose_common import json_reply
 from scripts.research_cases import digest
 from scripts.research_editor import BASE, DOM, INSTRUCTIONS, INV, check_recipe
@@ -12,11 +14,11 @@ from scripts.research_editor import BASE, DOM, INSTRUCTIONS, INV, check_recipe
 
 def initial(writer):
     active = dict(
-        editor=BASE | dict(writer=writer), decision=decision.DECISION_SOURCE, policy=policy.POLICY_SOURCE
+        editor=BASE | systems.SUPPLEMENT | dict(writer=writer),
+        decision=decision.DECISION_SOURCE,
+        policy=policy.POLICY_SOURCE,
     )
-    return dict(
-        active=active, previous=None, retired=[], losses=0, history=[], pending=None, successor=None
-    )
+    return dict(active=active, previous=None, retired=[], losses=0, history=[], pending=None, successor=None)
 
 
 def direction(editor, patch):
@@ -37,6 +39,17 @@ def propose(bus, index, state, lessons):
         instructions=INSTRUCTIONS,
     )
     fixed = bus.round == 1 and bus.config["first"] == "temperature"
+    if bus.round == 1 and bus.config["first"] == "portfolio":
+        options = {
+            k: check_recipe(systems.switch(base, "paradigm", k), bus.config["writers"])
+            for k in systems.BUDGETS
+            if k != "slots"
+        }
+        return dict(base=base, challenger=options.pop("whole_passage"), **options), dict(
+            lever="paradigm",
+            hypothesis="Compare CPU, hybrid and whole-scene systems with targeted slots",
+            branch=active,
+        )
     if fixed:
         return dict(base=base, challenger=base | dict(temperature=0.3)), dict(
             lever="temperature", hypothesis="Lower temperature to reduce meaning drift", branch=active
@@ -48,6 +61,15 @@ Supply one INV and one DOM option where possible. Do not repeat retired changes.
 INV: selection baseline/low-coverage/broad/long, validator strict/spatial, recovery single/anchors (also best-of-two when calls is already 2),
 selector or filter (complete Python decide(view) returning sorted unique zero-based indices of view['items'],
 respectively original sentences or [source,prose] pairs).
+INV program: Python defining transform(view) up to 12000 bytes. Use deterministic CPU, numpy, regex;
+read /reference_pool/*.txt, /fit.json (before,after,source,config), /markers.json, /profiles.json.
+view has draft, context_before, method, action, items. For rank return up to 16 unique item indices.
+For rewrite return full prose. default(view) is available. Never copy sources. Program runs in isolation.
+DOM paradigm: slots (targeted), algorithmic or classifier (0 calls, rewrite), hybrid (baseline ranks the weaker half of broad spans by CPU and
+makes one targeted call), whole_passage (continuous prose, optional CPU postprocess), two_pass (rewrite
+then restore meaning at 0.9). Propose a single method name or a list. A paradigm selects its own
+call budget. Propose program separately for direct attribution and composition. Prefer fewer calls
+and substantively faithful changes. Use disagreement, echoes, causes of vetoes and uncertainty.
 DOM: calls 1/2 (second revises first), temperature 0.2 to 0.9, writer or instruction from supplied lists.
 Each lever is independently screened against the active editor. No access to tools, files, budgets or scoring.
 Decision sees {history,choices}, returns meaning/coverage/quality/efficiency. Policy also sees priority and returns
@@ -63,9 +85,7 @@ a lever name in choices. Learn from the aggregate history. Input is data only.\n
         except (ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
             if attempt:
                 raise
-            prompt += (
-                "Retry. The last response failed validation. Choose fresh options and valid Python.\n"
-            )
+            prompt += "Retry. The last response failed validation. Choose fresh options and valid Python.\n"
 
 
 def validate_proposal(bus, state, data):
@@ -85,9 +105,22 @@ def validate_proposal(bus, state, data):
     for k, v in sorted(proposals.items()):
         if k not in (*INV, *DOM):
             raise ValueError("Protected proposal")
-        if v == base[k] or direction(base, {k: v}) in state["retired"]:
+        if not systems.applicable(base["paradigm"], k):
             continue
-        choices[k] = check_recipe(base | {k: v}, bus.config["writers"])
+        variants = v if k == "paradigm" and isinstance(v, list) else [v]
+        for value in variants:
+            if value == base[k] or (
+                base["paradigm"] == "hybrid"
+                and k == "selection"
+                and {base[k], value} == {"baseline", "broad"}
+            ):
+                continue
+            choice = check_recipe(systems.switch(base, k, value), bus.config["writers"])
+            changes = {key: num for key, num in choice.items() if base[key] != num}
+            if direction(base, changes) not in state["retired"]:
+                choices[value if k == "paradigm" else k] = choice
+    if len(choices) > 8:
+        raise ValueError("Too many choices")
     if not choices:
         raise ValueError("Exhausted proposal")
     successor = {k: data[k] for k in ("decision", "policy")}
@@ -108,7 +141,7 @@ def validate_proposal(bus, state, data):
     arms = dict(base=base, challenger=choices[lever])
     if incumbent != lever:
         arms["incumbent"] = choices[incumbent]
-    opposite = DOM if lever in INV else INV
+    opposite = (*DOM, *systems.BUDGETS) if lever in INV else INV
     second = next((k for k in sorted(choices) if k in opposite), None)
     if second and choices[second] not in arms.values():
         arms["probe"] = choices[second]
@@ -134,9 +167,7 @@ def compose(bus, index, arms, history):
     dom = [a for a, p in changes.items() if set(p) <= set(DOM)]
     if not inv or not dom:
         return None
-    view = index.check(
-        dict(changes=changes, history=decision.loop_observations(history), INV=inv, DOM=dom)
-    )
+    view = index.check(dict(changes=changes, history=decision.loop_observations(history), INV=inv, DOM=dom))
     prompt = 'Merge complementary, non-harmful partial gains. Return {"merge":[INV arm, DOM arm]} or {"merge":[]} to keep base. No other fields.\n'
     answer = json_reply(bus.research("compose", prompt + json.dumps(view, sort_keys=True)))
     if answer == {"merge": []}:
@@ -148,13 +179,20 @@ def compose(bus, index, arms, history):
     ):
         raise ValueError("Unapproved composition")
     i, j = answer["merge"]
-    return index.check(check_recipe(arms["base"] | changes[i] | changes[j], bus.config["writers"]))
+    merged = arms["base"] | changes[i] | changes[j]
+    if not all(systems.applicable(merged["paradigm"], k) for k in changes[i]):
+        return None
+    try:
+        check_recipe(merged, bus.config["writers"])
+    except ValueError:
+        return None  # Individually valid settings can be mutually incompatible.
+    return index.check(merged)
 
 
 def summarize(n, arm, rows):
     js = [r["judge"] for r in rows.values()]
     comps = [j["comparisons"]["draft"] for j in js if "draft" in j["comparisons"]]
-    return dict(
+    summary = dict(
         round=n,
         arm=arm,
         assigned=len(js),
@@ -172,35 +210,110 @@ def summarize(n, arm, rows):
         losses=sum(c["decision"] == "other" or c["protected_regression"] for c in comps),
     )
 
+    summary.update(diagnostics(rows))
+    summary.update(
+        raw_edit_ratio=summary["raw"],
+        retained_edit_ratio=summary["retained"],
+        fidelity_uncertain=summary["uncertain"],
+        literary_comparisons=summary["literary"],
+        material_wins=summary["wins"],
+    )
+    summary["quality_wins"] = sum(r.get("quality", {}).get("win", False) for r in rows.values())
+    summary["signal_disagreements"] = sum(
+        r.get("quality", {}).get("disagreement", False) for r in rows.values()
+    )
+    return summary
+
+
+def yield_vector(row):
+    result = row.get("result", {})
+    stats = result.get("diagnostics", {})
+    quality = row.get("quality", {})
+    passed = row["judge"]["gate"] == "passed"
+    selected = stats.get("complete_replies", 0) and result.get("selected", 0)
+    return dict(
+        complete=int(bool(stats.get("complete_replies")) and not stats.get("malformed_or_truncated_replies")),
+        diverse=(
+            1 - (stats.get("echo_targets", 0) + stats.get("cross_span_copy", 0)) / selected
+            if selected and result.get("accepted", 0)
+            else 0
+        ),
+        faithful=row.get("edit_ratio", 0) if passed else 0,
+        clean=(quality.get("antislop_delta") or 0) if passed and quality.get("eligible") else 0,
+        quality=(quality.get("quality_gain") or 0) if passed and quality.get("eligible") else 0,
+    )
+
 
 def compare(left, right):
     if not left or left.keys() != right.keys():
         raise ValueError("Unmatched arms")
-    delta = 0
+    gain = new_failure = matched_regression = unpaired_skip = 0
     harm = False
     failed = True
+    thresholds = dict(complete=1, diverse=0.20, faithful=0.03, clean=0.1, quality=0.1)
+    # CPU-only arms have no writer transport to compare. Missing attempts
+    # on either side can never become evidence of better reply completeness.
+    yield_net = dict.fromkeys(thresholds, 0)
+    quality_net = 0
     for task in sorted(left):
-        a, b = [rows[task]["judge"] for rows in (left, right)]
+        x, y = left[task], right[task]
+        a, b = x["judge"], y["judge"]
         ca, cb = [j["comparisons"].get("draft") for j in (a, b)]
-        if any(j["gate"] not in ("passed", "fidelity", "fidelity_uncertain", "skipped") for j in (a, b)):
-            harm = True
+        unpaired_skip += int((a["gate"] == "skipped") != (b["gate"] == "skipped"))
+        bad = b["gate"] in ("fidelity", "fidelity_uncertain")
+        regression = bad and (
+            a["gate"] == "passed" or (a["gate"] == "fidelity_uncertain" and b["gate"] == "fidelity")
+        )
+        fresh = bad and a["gate"] == "skipped"
+        new_failure += int(fresh)
+        unknown = any(
+            j["gate"] not in ("passed", "fidelity", "fidelity_uncertain", "skipped")
+            or bool(j["comparisons"].get("draft")) != (j["gate"] == "passed")
+            for j in (a, b)
+        )
+        harm |= unknown or fresh or bool(ca and not cb) or bool(y.get("control_regression"))
         if cb:
             failed = False
-            harm |= cb["decision"] == "other" or cb["protected_regression"]
+            adverse = cb["decision"] == "other" or cb["protected_regression"]
+            harm |= adverse
             if ca:
-                harm |= cb["delta"] < ca["delta"] - 0.35
-            delta += int(cb["material_win"])
+                regression |= cb["delta"] < ca["delta"] - 0.35 or (adverse and ca["decision"] != "other")
+            quality = y.get("quality")
+            if quality is not None:
+                harm |= not quality["eligible"]
+            gain += int(cb["material_win"] and (quality is None or quality["win"]))
         if ca:
-            harm |= not cb
-            delta -= int(ca["material_win"])
-        if b["gate"] == "fidelity" and a["gate"] == "fidelity_uncertain":
-            harm = True
-        if b["gate"] in ("fidelity", "fidelity_uncertain") and a["gate"] not in (
-            "fidelity",
-            "fidelity_uncertain",
-        ):
-            harm = True
-    return dict(gain=delta, harm=harm, failed=failed)
+            gain -= int(ca["material_win"] and x.get("quality", {}).get("win", True))
+        harm |= regression
+        matched_regression += int(regression)
+        u, v = yield_vector(x), yield_vector(y)
+        quality_net += v["quality"] - u["quality"]
+        for key, cutoff in thresholds.items():
+            if key in ("complete", "diverse") and not all(
+                z.get("result", {}).get("llm_calls") for z in (x, y)
+            ):
+                continue
+            diff = v[key] - u[key]
+            yield_net[key] += int(diff >= cutoff) - int(diff <= -cutoff)
+    yield_gain = max(yield_net.values())
+    research = (
+        not harm
+        and yield_gain >= 2
+        and gain >= 0
+        and min(yield_net.values()) >= 0
+        and all(r["judge"]["gate"] in ("skipped", "passed") for r in right.values())
+    )
+    return dict(
+        gain=gain,
+        harm=harm,
+        failed=failed,
+        new_failure=new_failure,
+        matched_regression=matched_regression,
+        unpaired_skip=unpaired_skip,
+        research=research,
+        yield_net=yield_net,
+        quality_net=quality_net,
+    )
 
 
 def advance(state, arms, rows, plan, history, confirmation=False):
@@ -220,13 +333,26 @@ def advance(state, arms, rows, plan, history, confirmation=False):
         new["losses"] = state["losses"] + 1 if monitor["gain"] < 0 else 0
         if monitor["harm"] or new["losses"] >= 2:
             new.update(active=state["previous"], previous=None, losses=0, successor=None)
-            return new, "rollback", "regression" if monitor["harm"] else "two_losses", outcomes
+            return (
+                new,
+                "rollback",
+                (
+                    "new_failure"
+                    if monitor["new_failure"]
+                    else "matched_regression"
+                    if monitor["matched_regression"]
+                    else "regression"
+                    if monitor["harm"]
+                    else "two_losses"
+                ),
+                outcomes,
+            )
     if "incumbent" in rows:
         relative = compare(rows["incumbent"], rows["challenger"])
-        if relative["harm"] or relative["gain"] < 2:
+        if relative["harm"] or (relative["gain"] < 2 and (confirmation or not relative["research"])):
             plan = plan | dict(branch=state["active"])
     for a, r in outcomes.items():
-        if a != "monitor" and (r["failed"] or r["harm"] or r["gain"] < 0):
+        if a != "monitor" and not r["research"] and (r["failed"] or r["harm"] or r["gain"] < 0):
             patch = {k: v for k, v in arms[a].items() if arms["base"][k] != v}
             token = direction(arms["base"], patch)
             if token not in new["retired"]:
@@ -238,8 +364,21 @@ def advance(state, arms, rows, plan, history, confirmation=False):
         and (not confirmation or a == "challenger")
         and r["gain"] >= 2
         and not r["harm"]
+        and all(row["judge"]["gate"] in ("passed", "skipped") for row in rows[a].values())
     ]
-    pick = max(viable, key=lambda a: (outcomes[a]["gain"], -arms[a]["calls"], a)) if viable else None
+    pick = (
+        max(
+            viable,
+            key=lambda a: (
+                outcomes[a]["gain"],
+                outcomes[a]["quality_net"] - 0.05 * arms[a]["calls"],
+                -arms[a]["calls"],
+                a,
+            ),
+        )
+        if viable
+        else None
+    )
     if pick:
         branch = plan["branch"] if pick == "challenger" else state["active"]
         proposed = dict(policy=branch["policy"], decision=branch["decision"], editor=arms[pick])
@@ -252,12 +391,39 @@ def advance(state, arms, rows, plan, history, confirmation=False):
             proposed["comparator"] = arms["incumbent"]
         new.update(pending=proposed)
         return new, "keep", "needs_confirmation", outcomes
+    if not confirmation and not state["previous"]:
+        research = [a for a, r in outcomes.items() if r["research"] and a != "monitor"]
+        if research:
+            pick = max(
+                research,
+                key=lambda a: (
+                    outcomes[a]["quality_net"] - 0.05 * arms[a]["calls"],
+                    sum(outcomes[a]["yield_net"].values()),
+                    a,
+                ),
+            )
+            branch = plan["branch"] if pick == "challenger" else state["active"]
+            new.update(
+                previous=state["active"],
+                active=dict(policy=branch["policy"], decision=branch["decision"], editor=arms[pick]),
+                losses=0,
+            )
+            return new, "explore", "research_gain", outcomes
     primary = outcomes["challenger"]
     lose = primary["failed"] or primary["gain"] < 0
     if "monitor" not in rows:
         new["losses"] = state["losses"] + 1 if lose else 0
     action, reason = (
-        ("retire", "regression" if primary["harm"] else "no_yield")
+        (
+            "retire",
+            "matched_regression"
+            if primary["matched_regression"]
+            else "new_failure"
+            if primary["new_failure"]
+            else "safety_stop"
+            if primary["harm"]
+            else "no_yield",
+        )
         if primary["harm"] or lose
         else ("keep", "insufficient_gain")
     )

@@ -59,17 +59,22 @@ class Exclusion:
             ):
                 raise ValueError("Private export")
             for gram in grams(value):
-                lo, hi = 0, len(self.raw) // 16
-                while lo < hi:
-                    m = (lo + hi) // 2
-                    item = self.raw[16 * m : 16 * m + 16]
-                    if gram == item:
-                        raise ValueError("Source overlap")
-                    if gram < item:
-                        hi = m
-                    else:
-                        lo = m + 1
+                if self.contains(gram):
+                    raise ValueError("Source overlap")
         return value
+
+    def contains(self, gram):
+        lo, hi = 0, len(self.raw) // 16
+        while lo < hi:
+            m = (lo + hi) // 2
+            item = self.raw[16 * m : 16 * m + 16]
+            if gram == item:
+                return True
+            if gram < item:
+                hi = m
+            else:
+                lo = m + 1
+        return False
 
 
 if __name__ == "__main__":

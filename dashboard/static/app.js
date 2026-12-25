@@ -138,7 +138,9 @@ function renderProcesses(procs, phase3, activity, experience, nowSec) {
   box.hidden = !loop;
   if (loop) {
     const { caps, usage, counts } = loop;
-    const why = { temperature: "sampling and drift", calls: "second prose pass", recovery: "selective recovery",
+    const why = { paradigm: "editor comparison", program: "CPU procedure", slots: "sentence slots",
+      whole_passage: "connected rewrite", two_pass: "rewrite and repair", classifier: "classifier",
+      algorithmic: "algorithm", hybrid: "hybrid ranking", temperature: "sampling and drift", calls: "second prose pass", recovery: "selective recovery",
       validator: "anchor validation", selector: "target ranking", filter: "span filtering", instruction: "craft direction",
       writer: "writer comparison", selection: "target coverage", confirmation: "independent replication", none: "preparing" };
     const state = loop.finished ? "complete" : loop.action === "pause" ? "paused" : "last checkpoint";
@@ -151,6 +153,8 @@ function renderProcesses(procs, phase3, activity, experience, nowSec) {
       element("p", loop.mode.replaceAll("_", " ") + (loop.confirming ? " · confirming" : "") +
         " · remaining " + loop.remaining + " · lessons +" + loop.experience_delta + " · pending " + loop.pending),
       element("p", ["writer", "judge", "research"].map(k => k + " " + usage[k] + "/" + caps[k]).join(" · ")),
+      ...(loop.dispatch ? [element("p", "Reserved or pending " + loop.dispatch.in_flight_reservations +
+        " · completed " + loop.dispatch.completed_dispatches + " · refused " + loop.dispatch.refused_dispatches)] : []),
       element("p", "Fidelity rejected " + counts.fidelity + " · uncertain " + counts.fidelity_uncertain +
         " · literary " + counts.literary + " · skipped " + counts.skipped + " · other " +
         (counts.constraints + counts.diversity + counts.input_conflict + counts.unjudged))

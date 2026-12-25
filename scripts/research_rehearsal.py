@@ -30,6 +30,10 @@ def fixtures():
     rows = {}
     for i, item in enumerate(examples()):
         draft = item["target"] + " " + item["rest"]
+        if i == 0:
+            draft += " She made an attempt to stay still in order to hear the sound."
+        if i == 1:
+            draft += " He made an attempt to stand in order to reach his coat."
         rows[f"dev/fixture-{i}"] = dict(
             ai_draft=draft,
             context_before=item.get("before", ""),
@@ -69,9 +73,7 @@ class Simulation:
             return json.dumps(
                 dict(
                     proposals=options,
-                    hypothesis="Revise twice to limit drift"
-                    if n == 2
-                    else "Reduce risky target coverage",
+                    hypothesis="Revise twice to limit drift" if n == 2 else "Reduce risky target coverage",
                     policy="def decide(view):\n    return view['choices'][-1]",
                     decision=research_decision.DECISION_SOURCE.replace("'coverage'", "'quality'"),
                 )
@@ -99,6 +101,14 @@ class Simulation:
         if stage.startswith("prose-"):
             data = json.loads(prompt.split("\n\n", 1)[1])
             prior = data.get("prior_prose")
+            if "targets" not in data:
+                draft = data["ai_draft"]
+                if self.bus.arm == "challenger" and n == 1 and "Jon" in draft:
+                    return "unclosed output"
+                for item in self.items:
+                    if item["target"] in draft:
+                        return draft.replace(item["target"], item["reply"])
+                return draft
             parts = []
             for i, t in enumerate(data["targets"].values(), 1):
                 reply = next((x["reply"] for x in self.items if x["target"] == t), t)
@@ -106,6 +116,8 @@ class Simulation:
                     reply = reply.replace("Opening the window", "As she opens the window").replace(
                         "loose curls", "thin curls"
                     )
+                if n == 1 and self.bus.arm == "hybrid":
+                    reply = t if "Jon" in data["ai_draft"] else "A blue door banged twice in the night."
                 if prior and n in (2, 3):
                     reply = (
                         reply.replace("Opening the window", "As she opens the window")
@@ -119,9 +131,15 @@ class Simulation:
             data = json.loads(prompt.splitlines()[-1])
             a, b = data["ai_draft"][:15], data["revision"][:15]
             ok = (n in (2, 3) or n >= 4 and self.bus.arm in ("base", "monitor")) and any(
-                x in data["revision"]
-                for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
+                x in data["revision"] for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
             )
+            if n == 1 and (
+                self.bus.arm in ("classifier", "algorithmic")
+                and "Jon" not in a
+                or self.bus.arm == "two_pass"
+                and "Jon" in a
+            ):
+                ok = True
             if n >= 4 and self.bus.arm == "base":
                 ok = True
             return json.dumps(
@@ -146,12 +164,12 @@ class Simulation:
             )
         if stage.startswith("rating-"):
             passage = json.loads(prompt.splitlines()[-1])["passage"]
-            edited = any(
-                x in passage for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
-            )
+            edited = any(x in passage for x in ("As she opens", "thin curls", "highest oak", "parcel moves"))
+            # Exercise a larger simulated cross-check on the separate confirmation path.
+            high = edited and self.bus.config.get("first") == "temperature"
             return json.dumps(
                 dict(
-                    scores=dict.fromkeys(DIMENSIONS, 4)
+                    scores=dict.fromkeys(DIMENSIONS, 5 if high else 4)
                     | {"characterization": 6 if edited else 5 if n >= 4 else 4},
                     dimension="voice",
                     effect="Simulated craft contrast",

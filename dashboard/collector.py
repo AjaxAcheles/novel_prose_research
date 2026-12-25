@@ -464,14 +464,14 @@ class Collector:
 
     def _loop_status(self, folder):
         value, stamp = self._read(folder / "loop-status.json", 8192, json.loads)
-        if not isinstance(value, dict) or value.get("version") != "sealed-loop-v1":
+        if not isinstance(value, dict) or value.get("version") not in ("sealed-loop-v1","sealed-loop-v2"):
             return None
         choices = {
-            "action": "start design screen reflect keep retire rollback provisional pause",
-            "reason": "ready no_yield needs_confirmation confirmed_gain insufficient_gain regression two_losses "
+            "action": "start design screen reflect keep retire rollback provisional explore pause",
+            "reason": "ready research_gain safety_stop new_failure matched_regression no_yield needs_confirmation confirmed_gain insufficient_gain regression two_losses "
                       "operator wall daily route credential delivery unavailable codex quota budget charge invalid",
             "mode": "exploration_mode confirmation_enabled",
-            "lever": "none confirmation writer temperature selection calls instruction validator recovery selector filter",
+            "lever": "none confirmation paradigm program slots algorithmic classifier hybrid whole_passage two_pass writer temperature selection calls instruction validator recovery selector filter",
         }
         def count(x):
             if type(x) is not int or not 0 <= x <= 10**10:
@@ -487,7 +487,10 @@ class Collector:
                 fields = ("writer", "judge", "research") if key != "counts" else (
                     "literary", "fidelity", "fidelity_uncertain", "skipped", "constraints", "diversity", "input_conflict", "unjudged")
                 result[key] = {k: count(value[key].get(k, 0)) for k in fields}
-            for name, lo, hi in (("temperature", .2, .9), ("calls", 1, 2)):
+            if value["version"]=="sealed-loop-v2":
+                result["dispatch"] = {k:count(value["dispatch"][k]) for k in
+                                      ("in_flight_reservations","completed_dispatches","refused_dispatches")}
+            for name, lo, hi in (("temperature", .2, .9), ("calls", 0, 2)):
                 pair = value.get(name)
                 if isinstance(pair,list) and len(pair) == 2 and all(type(x) in (int,float) and lo<=x<=hi for x in pair):
                     result[name] = pair

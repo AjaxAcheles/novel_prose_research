@@ -42,6 +42,19 @@ class Transport:
         attempts = read_json(p)["attempts"] if p.exists() else {}
         return dict(collections.Counter(a["resource"] for a in attempts.values()))
 
+    def dispatch_counts(self):
+        path = self.ledger.root / "reservations.json"
+        items = read_json(path)["attempts"].values() if path.exists() else []
+        states = collections.Counter(a["status"] for a in items)
+        return dict(
+            in_flight_reservations=states["preflight"] + states["pending"],
+            preflight=states["preflight"],
+            delivery_pending=states["pending"],
+            completed_dispatches=states["verified"] + states["refused"],
+            verified_dispatches=states["verified"],
+            refused_dispatches=states["refused"],
+        )
+
     def check(self):
         if self.stopping or (self.root / "STOP").exists():
             raise Pause("operator")

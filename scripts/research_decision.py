@@ -208,6 +208,14 @@ def loop_observations(history):
 
 # Mutable research code is data. Only the networkless policy worker executes it.
 DECISION_SOURCE = """def decide(view):
-    failures = sum(r['fidelity'] + r['uncertain'] for r in view['history'])
-    return 'meaning' if failures else 'coverage'
+    rows=view['history'][-6:]
+    if any(r['fidelity'] or r['uncertain'] for r in rows):
+        return 'meaning'
+    if any(r.get('echo_targets',0) + r.get('cross_span_copy',0) or
+           r.get('malformed_or_truncated_replies') or sum(r.get('validator_vetoes',{}).values()) for r in rows):
+        return 'coverage'
+    if any((r.get('quality_gain') or 0)<0 or (r.get('antislop_delta') or 0)<0 or
+           (r.get('style_continuity_delta') or 0)<0 or r.get('signal_disagreements') for r in rows):
+        return 'quality'
+    return 'efficiency' if any(r['writer'] and not r['wins'] for r in rows) else 'coverage'
 """
