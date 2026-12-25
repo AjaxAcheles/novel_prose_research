@@ -20,6 +20,9 @@ def root_for(name, offline):
 
 def authority(root, cfg):
     # A new output directory must never create a second daily writer budget.
+    if cfg.get("study")=="rd-v3":
+        from scripts.research_rd3 import ROOT
+        return ROOT
     if cfg.get("version") == VERSION and not cfg["offline"]:
         return evidence.CAMPAIGNS
     return root.parent
@@ -41,18 +44,24 @@ def live_gate(cfg, resume=False):
         raise ValueError("Missing free writing route")
 
 
-def bind(cfg, registered, *, tag=None):
+def bind(cfg, registered, *, tag=None,cycle=None):
     if tag:
         from scripts import local_rewriter, research_ollama
         from scripts.research_split import sha
         if (cfg["offline"] or cfg["writers"] != ["ollama/" + tag] or cfg["first"] != "portfolio"
-                or not cfg["campaign"].startswith("rd-lamp-local-")):
+                or (not cycle and not cfg["campaign"].startswith("rd-lamp-local-"))):
             raise ValueError("Invalid local portfolio")
         cfg["ollama"] = research_ollama.contract(tag)
         cfg["identity"] = digest([cfg["identity"], cfg["ollama"], sha(Path(local_rewriter.__file__))])
     elif cfg["writers"] != [providers.LIGHTNING] or cfg["first"] != "portfolio":
         raise ValueError("rd-v2 requires the single Lightning portfolio")
-    if not cfg["offline"]:
+    if cycle:
+        from scripts import research_rd3
+        if (not tag or cfg["track"]!="lamp" or cfg["size"]!=2 or cfg["daily"]!=60 or cfg["wall"]!=7200
+                or registered!=29 or cfg["offline"]):
+            raise ValueError("Invalid locked experiment")
+        research_rd3.bind(cfg,cycle)
+    elif not cfg["offline"]:
         if (
             cfg["track"] != "lamp"
             or cfg["size"] != 2

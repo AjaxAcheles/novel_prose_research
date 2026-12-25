@@ -567,7 +567,7 @@ def retrieve(store, family=None, limit=3, *, records=None):
             refs = item["citations"]
             if not all(re.fullmatch(r"[0-9a-f]{20}", ref) for ref in refs):
                 continue
-            matched = family in (FAMILIES | {"slots", "whole_passage", "two_pass"}) and any(
+            matched = family in (FAMILIES | {"slots", "whole_passage", "two_pass", "fact_locked"}) and any(
                 families[ref] == family for ref in refs)
             score = (4 * matched + 2 * (item["verdict"] in ("helped", "hurt"))
                      + 2 / (age + 1) + 0.5 * (item["confidence"] == "high"))

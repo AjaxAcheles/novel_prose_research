@@ -14,6 +14,7 @@ from scripts import research_evidence as evidence
 from scripts import research_signals as quality
 from scripts import research_editor as editor
 from scripts import research_v3 as v3
+from scripts import research_rd3 as rd3
 from scripts import research_rehearsal as sim
 from scripts import story_contract as story
 from scripts import writer_providers as providers
@@ -193,6 +194,8 @@ def run(bus, index, scenes, explore, reserve, started):
     evidence.seed(shared, index)
     if cfg["version"] == v3.VERSION:
         v3.import_lessons(shared, index)
+        if cfg.get("study"):
+            rd3.import_verified(shared,index)
     global_store = root if bus.simulator else bus.daily_folder
     status = dict(
         version=cfg["version"],
@@ -267,7 +270,7 @@ def run(bus, index, scenes, explore, reserve, started):
         bus.check()
 
         def panel():
-            if state["pending"]:
+            if state["pending"] and reserve:
                 reserved = claim(cfg["campaign"] + "/" + folder.name, global_store, reserve)
                 if reserved:
                     return dict(tasks=reserved, confirmation=True)
@@ -288,6 +291,7 @@ def run(bus, index, scenes, explore, reserve, started):
 
         def read_lessons():
             family = state["active"]["editor"].get("paradigm", "hybrid")
+            if cfg.get("study"): family="fact_locked"
             recent = memory.retrieve(store, family)
             carried = evidence.retrieve(shared, index, family)
             return index.check(list({l["hash"]: l for l in recent + carried}.values()))
@@ -502,15 +506,20 @@ def campaign(adapter, args, dev):
             adapter.exploration, adapter.input_options = frozenset(explore), {}
             weak, _, _ = panel(adapter)
             explore = weak + [t for t in explore if t not in weak]
+    cycle=getattr(args,"fact_locked_cycle",None)
+    if cycle:
+        if not tag or not args.rd_v2 or reserve:raise ValueError("Local exploration only")
+        explore=rd3.panel(scenes,explore)
     if len(explore) < cfg["size"]:
         raise ValueError("Insufficient exploration panel")
     cfg.update(explore=digest(explore), reserve=digest(reserve))
     root = local(adapter.root, "runs/novel_prose/rewrite-research/" + args.campaign_id)
     if getattr(args,"rd_v2",False):
-        v3.bind(cfg, registered, tag=tag)
+        v3.bind(cfg, registered, tag=tag, cycle=cycle)
         if root.exists():
             raise ValueError("Campaign ID used in historical namespace")
-        root = v3.root_for(args.campaign_id,cfg["offline"])
+        root = (local(rd3.ROOT, "campaigns/"+args.campaign_id) if cycle else
+                v3.root_for(args.campaign_id,cfg["offline"]))
     if args.resume != root.exists():
         raise ValueError("Use --resume only for an existing campaign")
     if args.resume and (
@@ -520,8 +529,11 @@ def campaign(adapter, args, dev):
     if args.dry_run:
         receipt=dict(config=cfg,available=len(explore),registered=registered,remaining=len(reserve))
         if cfg["version"]==v3.VERSION:
+            portfolio=(rd3.screen(branches.initial(cfg["writers"][0])["active"]["editor"],cfg)
+                       if cycle else v3.portfolio(cfg))
             receipt["branches"]={k:dict(calls=r["calls"],temperature=r["temperature"],writer=r["writer"])
-                                 for k,r in v3.portfolio(cfg).items()}
+                                 for k,r in portfolio.items()}
+            if cycle:receipt["tasks"]=explore[:cfg["size"]]
             receipt["output"]=str(root.relative_to(adapter.root))
         print(json.dumps(receipt))
         return 0

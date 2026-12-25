@@ -45,6 +45,8 @@ def complete(route, model, prompt, settings, mark, audit, timeout):
     if model != "ollama/" + route["tag"] or not prompt.startswith(PROSE_VERSION + "\n"):
         raise ValueError("Unapproved local request")
     verify(route)
+    from scripts import research_fact
+    structure = research_fact.schema(prompt) if prompt.startswith(research_fact.PREFIX) else None
     text = client.complete(
         model,
         prompt,
@@ -55,6 +57,7 @@ def complete(route, model, prompt, settings, mark, audit, timeout):
         target_words=settings["words"],
         temperature=settings["temperature"],
         before_send=mark,
+        json_schema=structure,
     )
     record = read_json(audit)
     record.update(route=VERSION, payload=digest(prompt), checksum=digest(text))

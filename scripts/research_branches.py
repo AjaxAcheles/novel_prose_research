@@ -40,6 +40,10 @@ def propose(bus, index, state, lessons):
         retired_untested=state.get("retired_untested", [])[-12:],
         instructions=INSTRUCTIONS,
     )
+    if bus.config.get("study")=="rd-v3":
+        from scripts import research_rd3, research_fact
+        return research_rd3.screen(base,bus.config),dict(lever="paradigm",
+                    hypothesis=research_fact.DESIGNS[bus.config["design"]],branch=active)
     fixed = bus.round == 1 and bus.config["first"] == "temperature"
     if bus.round == 1 and bus.config["first"] == "portfolio":
         options = {

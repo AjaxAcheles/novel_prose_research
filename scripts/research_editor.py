@@ -37,17 +37,18 @@ INSTRUCTIONS = decision.INSTRUCTIONS | {
 
 
 def check_recipe(recipe, writers):
+    budgets=systems.BUDGETS | {"fact_locked": (1,2)}
     if (
         not isinstance(recipe, dict)
         or recipe.keys() not in (BASE.keys(), (BASE | systems.SUPPLEMENT).keys())
         or not isinstance(recipe.get("program", ""), str)
         or len(recipe.get("program", "").encode()) > 12000
         or not isinstance(recipe.get("paradigm", "slots"), str)
-        or recipe.get("paradigm", "slots") not in systems.BUDGETS
+        or recipe.get("paradigm", "slots") not in budgets
         or type(recipe["temperature"]) not in (int, float)
         or not 0.2 <= recipe["temperature"] <= 0.9
         or type(recipe["calls"]) is not int
-        or recipe["calls"] not in systems.BUDGETS[recipe.get("paradigm", "slots")]
+        or recipe["calls"] not in budgets[recipe.get("paradigm", "slots")]
         or recipe.get("paradigm") == "two_pass"
         and (recipe["temperature"] != 0.9 or recipe["recovery"] == "best-of-two")
         or recipe["writer"] not in writers
@@ -139,6 +140,11 @@ def request(inputs, targets, instruction, prior=None):
 
 def execute(bus, task, inputs, recipe):
     check_recipe(recipe, bus.config["writers"])
+    if recipe.get("paradigm")=="fact_locked":
+        from scripts import research_fact
+        if bus.config.get("study")!="rd-v3" or not bus.config.get("ollama"):
+            raise ValueError("Locked edits require the local study")
+        return research_fact.execute(bus,task,inputs,recipe)
     if (bus.config.get("version") == "sealed-loop-v3" and not recipe.get("program")
             and recipe.get("paradigm") in ("hybrid","algorithmic","classifier")):
         from scripts.research_v3 import execute_cpu

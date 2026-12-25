@@ -1,60 +1,184 @@
 """Regression cases for the supervised local research path. No inference clients."""
+
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import research_editor as ed, research_systems as sysed, research_branches as branches
+from scripts import research_branches as branches
+from scripts import research_editor as ed
 from scripts import research_evidence as evidence
+from scripts import research_systems as sysed
 
 
-def stub(gate,stats=None):
-    return dict(judge=dict(gate=gate,comparisons={},reason="minimum_edit"),
-                result=dict(llm_calls=1,outcome="unchanged",diagnostics=stats or {},raw_edit=0.,accepted=0),edit_ratio=0.)
+def stub(gate, stats=None):
+    return dict(
+        judge=dict(gate=gate, comparisons={}, reason="minimum_edit"),
+        result=dict(
+            llm_calls=1, outcome="unchanged", diagnostics=stats or {}, raw_edit=0.0, accepted=0
+        ),
+        edit_ratio=0.0,
+    )
 
 
 class Telemetry(unittest.TestCase):
     def test_detector(self):
         self.assertTrue(sysed.degeneration("rain " * 12))
         self.assertTrue(sysed.degeneration("turning round and round " * 8))
-        self.assertFalse(sysed.degeneration("She waited. She waited. She waited. And then she left."))
+        self.assertFalse(
+            sysed.degeneration("She waited. She waited. She waited. And then she left.")
+        )
         self.assertFalse(sysed.degeneration("He went on, on and on, into the hills."))
 
     def test_normal_stop_repetition_is_not_abstention(self):
-        text="one two three four five six seven eight nine ten eleven twelve "*5
-        bus=SimpleNamespace(write=lambda *args:text)
-        recipe=sysed.switch(ed.BASE|sysed.SUPPLEMENT,"paradigm","two_pass")
-        result=sysed.execute(bus,"dev/example",{"ai_draft":"She went."},recipe)
-        self.assertEqual((result["llm_calls"],result["outcome"]),(1,"degeneration"))
-        self.assertEqual(result["attempts"][0]["attempted_chars"],len(text))
-        self.assertEqual(result["diagnostics"]["attempted_words"],60)
-        self.assertEqual(result["raw_edit"],0.)
+        text = "one two three four five six seven eight nine ten eleven twelve " * 5
+        bus = SimpleNamespace(write=lambda *args: text)
+        recipe = sysed.switch(ed.BASE | sysed.SUPPLEMENT, "paradigm", "two_pass")
+        result = sysed.execute(bus, "dev/example", {"ai_draft": "She went."}, recipe)
+        self.assertEqual((result["llm_calls"], result["outcome"]), (1, "degeneration"))
+        self.assertEqual(result["attempts"][0]["attempted_chars"], len(text))
+        self.assertEqual(result["diagnostics"]["attempted_words"], 60)
+        self.assertEqual(result["raw_edit"], 0.0)
 
     def test_all_failures_same_target(self):
-        source="Mara might never visit Paris again."
-        bus=SimpleNamespace(config={}, write=lambda *x:"[P1] They went to the valley beyond the hill with a horse and cart.")
-        with patch.object(ed,"choose",side_effect=lambda _,items,*a:list(range(len(items)))):
-            r=ed.execute_slots(bus,"dev/x",dict(ai_draft=source),ed.BASE|dict(recovery="anchors"),ranked=[(0,len(source))])
-        d=r["diagnostics"]
-        self.assertEqual(set(d["target_vetoes"][0]["reasons"]),{"length","anchors","protected_sequence"})
-        self.assertEqual(d["rejected_targets"],1)
-        self.assertEqual(sum(d["validator_vetoes"].values()),3)
-        self.assertEqual(r["rewritten_text"],source)
+        source = "Mara might never visit Paris again."
+        bus = SimpleNamespace(
+            config={},
+            write=lambda *x: "[P1] They went to the valley beyond the hill with a horse and cart.",
+        )
+        with patch.object(ed, "choose", side_effect=lambda _, items, *a: list(range(len(items)))):
+            r = ed.execute_slots(
+                bus,
+                "dev/x",
+                dict(ai_draft=source),
+                ed.BASE | dict(recovery="anchors"),
+                ranked=[(0, len(source))],
+            )
+        d = r["diagnostics"]
+        self.assertEqual(
+            set(d["target_vetoes"][0]["reasons"]), {"length", "anchors", "protected_sequence"}
+        )
+        self.assertEqual(d["rejected_targets"], 1)
+        self.assertEqual(sum(d["validator_vetoes"].values()), 3)
+        self.assertEqual(r["rewritten_text"], source)
 
     def test_hybrid_attribution(self):
-        stats=dict(cpu_preclean_applied=1,writer_accepted_targets=0)
-        row=stub("skipped",stats)
-        row["result"]["accepted"]=1
-        d=evidence.diagnostics({"a":row})
-        self.assertEqual((d["cpu_preclean_applied"],d["writer_accepted_targets"]),(1,0))
+        stats = dict(cpu_preclean_applied=1, writer_accepted_targets=0)
+        row = stub("skipped", stats)
+        row["result"]["accepted"] = 1
+        d = evidence.diagnostics({"a": row})
+        self.assertEqual((d["cpu_preclean_applied"], d["writer_accepted_targets"]), (1, 0))
 
     def test_untested_is_retryable_but_harm_blocked(self):
-        state=branches.initial(ed.LIGHTNING)
-        base=state["active"]["editor"]
-        for gate,label in [("skipped","retired_untested"),("fidelity","retired_harm")]:
-            hist=[dict(round=1,arm="challenger")]
-            result=branches.advance(state,dict(base=base,challenger=base|dict(temperature=.6)),
-                   dict(base={"x":stub("skipped")},challenger={"x":stub(gate)}),{},hist)
-            new=result[0]
-            self.assertEqual(len(new[label]),1)
-            self.assertEqual(bool(new["retired"]),gate=="fidelity")
-            self.assertEqual(new["history"][0]["retirement"],label)
+        state = branches.initial(ed.LIGHTNING)
+        base = state["active"]["editor"]
+        for gate, label in [("skipped", "retired_untested"), ("fidelity", "retired_harm")]:
+            hist = [dict(round=1, arm="challenger")]
+            result = branches.advance(
+                state,
+                dict(base=base, challenger=base | dict(temperature=0.6)),
+                dict(base={"x": stub("skipped")}, challenger={"x": stub(gate)}),
+                {},
+                hist,
+            )
+            new = result[0]
+            self.assertEqual(len(new[label]), 1)
+            self.assertEqual(bool(new["retired"]), gate == "fidelity")
+            self.assertEqual(new["history"][0]["retirement"], label)
+
+
+class FactLocks(unittest.TestCase):
+    def test_sheet(self):
+        from scripts import research_fact as f
+
+        result = f.sheet(
+            dict(
+                ai_draft="Noah might not know.",
+                context_before="Mara visited her mother every evening.",
+                outline=["A year ago, he suddenly lost 37 keys."],
+            )
+        )
+        self.assertEqual(result["context_before"]["names"], ["Mara"])
+        self.assertIn("mother", result["context_before"]["role"])
+        self.assertEqual(result["outline"]["quantity"], ["37"])
+        self.assertEqual(result["outline"]["time"], ["year", "ago", "suddenly"])
+        self.assertIn("might", result["ai_draft"]["certainty"])
+        self.assertEqual(result["ai_draft"]["polarity"], ["not"])
+
+    def test_partial_revert(self):
+        from scripts import research_fact as f
+
+        x = "Mara might see him every evening; the old wooden door was open."
+        y = "Mara saw him twice; the old wooden door stood open."
+        z, reasons = f.recover(x, y)
+        self.assertEqual(z, "Mara might see him every evening; the old wooden door stood open.")
+        self.assertTrue({"quantity", "time", "certainty"} <= set(reasons))
+        for bad in (
+            "Mara spoke.",
+            x.replace("Mara", "Jane"),
+            x.replace("every", "one"),
+            x.replace("open", "open " * 24),
+            x.replace("might", "will"),
+        ):
+            self.assertEqual(f.recover(x, bad)[0], x)
+
+    def test_locked_recovery_and_scope(self):
+        import json
+
+        from scripts import research_fact as f
+
+        text = "Mara noticed the old wooden door was open. The bell might ring twice."
+        a = text.index(". ") + 1
+        outputs = [
+            {"S1": "Mara noticed the old wooden door stood open.", "S2": "The bell rang."},
+            {"S1": "Jane kicked down the door.", "S2": "The bell might ring twice."},
+        ]
+        with patch.object(f, "targets", return_value={"S1": (0, a), "S2": (a + 1, len(text))}):
+            result = f.execute(
+                SimpleNamespace(write=lambda *a: json.dumps(outputs[a[-1]])),
+                "demo",
+                {"ai_draft": text},
+                {"calls": 2},
+            )
+        self.assertIn("stood open", result["rewritten_text"])
+        self.assertIn("might ring twice", result["rewritten_text"])
+        self.assertEqual(result["llm_calls"], 2)
+        self.assertEqual(f.decode('{"S1":"x","S1":"y"}', {"S1": None}), {})
+        self.assertEqual(f.targets("He set the cup on the table."), {})
+
+    def test_session_fails_closed(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from scripts.research_transport import Pause
+
+        from scripts import research_rd3 as r
+
+        with TemporaryDirectory() as folder, patch.object(r, "LIMITS", {"writer": 1, "codex": 2}):
+            d = Path(folder)
+            r.reserve(d, "one", "a", "writer")
+            r.reserve(d, "two", "b", "judge")
+            r.reserve(d, "two", "c", "research")
+            for res in ("writer", "judge", "research"):
+                with self.assertRaisesRegex(Pause, "budget"):
+                    r.reserve(d, "three", "d", res)
+            with self.assertRaisesRegex(Pause, "delivery"):
+                r.reserve(d, "one", "a", "writer")
+
+    def test_submission_never_changes_frozen_arms(self):
+        from scripts import research_rd3 as r
+
+        arms = r.screen(
+            branches.initial("ollama/qwen3.5:9b")["active"]["editor"],
+            dict(writers=["ollama/qwen3.5:9b"]),
+        )
+        self.assertEqual(len(sysed.BUDGETS), 6)
+        self.assertEqual(arms["base"]["temperature"], 0.9)
+        self.assertEqual(sum(a["calls"] for a in arms.values()), 5)
+        self.assertEqual([arms[k]["calls"] for k in ("challenger", "repair")], [1, 2])
+
+    def test_study_uses_fixed_design_with_existing_propose(self):
+        cfg=dict(study="rd-v3",design="sentence",cycle=1,writers=["ollama/qwen3.5:9b"])
+        bus=SimpleNamespace(config=cfg,round=1)
+        arms,plan=branches.propose(bus,None,branches.initial(cfg['writers'][0]),[])
+        self.assertEqual(len(arms),5)
+        self.assertIn("fact sheet",plan["hypothesis"])

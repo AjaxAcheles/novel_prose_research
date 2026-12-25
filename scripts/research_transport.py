@@ -39,6 +39,8 @@ class Transport:
         self.stopping = False
         self.ollama = contract.get("ollama")
         self.daily_folder = local(self.authority, "_daily_local" if self.ollama else "_daily")
+        if contract.get("study")=="rd-v3" and (simulator or not self.ollama):
+            raise ValueError("Only local loopback allowed")
         self.credential = None if simulator or self.ollama else os.environ.pop("NVIDIA_API_KEY", None)
 
     def usage(self):
@@ -68,6 +70,9 @@ class Transport:
         return seconds
 
     def reserve_day(self, key):
+        if self.config.get("study")=="rd-v3":
+            from scripts.research_rd3 import reserve
+            return reserve(self.daily_folder,self.config["campaign"],key,"writer")
         today = datetime.now(timezone.utc).date().isoformat()
         folder = self.root if self.simulator else self.daily_folder
         with transaction(folder, today, {"ids": [], "limit": self.config["daily"]}) as state:
@@ -159,6 +164,9 @@ class Transport:
                     raise Pending("Unreconciled CLI audit")
                 audit.rename(audit.with_suffix(f".refused-{self.usage().get(resource, 0)}.json"))
             self.check()
+            if self.config.get("study")=="rd-v3":
+                from scripts.research_rd3 import reserve
+                reserve(self.daily_folder,self.config["campaign"],digest([self.config["campaign"],slot]),resource)
             dispatch()
             if self.simulator:
                 return self.simulator(stage, payload, settings)

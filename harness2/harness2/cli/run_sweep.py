@@ -85,6 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("--free-writer", action="append")
     g.add_argument("--local-ollama-model", help="Installed loopback-only model tag for one rd-v2 screen")
     g.add_argument("--local-daily-writer-calls", type=int)
+    g.add_argument("--fact-locked-cycle", type=int, choices=(1,), help="rd-v3 supervised local design")
     g.add_argument("--first-lever", choices=("temperature", "auto", "portfolio"))
     g.add_argument("--edit-source", choices=("lamp","helpsteer3","iterater-doc","iterater-sent"))
     g.add_argument("--offline-loop", action="store_true")
@@ -156,7 +157,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(args: argparse.Namespace) -> int:
-    if args.local_ollama_model is not None or args.local_daily_writer_calls is not None:
+    if args.fact_locked_cycle:
+        if (not args.rd_v2 or not args.continuous or not args.rewrite_research or args.bench!="novel_prose"
+                or args.free_writer or not args.local_ollama_model or args.local_daily_writer_calls!=60
+                or args.daily_writer_calls is not None or args.offline_loop or args.edit_source!="lamp"
+                or args.rounds!=1 or args.first_lever!="portfolio" or args.screen_size!=2):
+            raise ValueError("Require explicit local rd-v3 study and session caps")
+    elif args.local_ollama_model is not None or args.local_daily_writer_calls is not None:
         if (not args.local_ollama_model or args.local_daily_writer_calls != 10 or
                 not args.rd_v2 or args.free_writer or args.daily_writer_calls is not None
                 or args.offline_loop or args.edit_source != "lamp" or args.rounds != 1

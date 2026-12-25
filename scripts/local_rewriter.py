@@ -212,14 +212,14 @@ def validate_temperature(temperature):
 
 def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, num_predict=4096,
              stop=(), tagged=False, structured=False, response_format=None, draft_words=None,
-             target_words=None, model_digest=None, capture_text=False, temperature=.4, before_send=None):
+             target_words=None, model_digest=None, capture_text=False, temperature=.4, before_send=None, json_schema=None):
     name = model_name(model)
     if capture_text and (not audit.parent.is_dir() or audit.parent.stat().st_mode & 0o077):
         raise WriterTransportError("audit_directory", "Raw writer trace requires a private audit directory",
                                    provider_invoked=False)
     tagged, structured, targets = validate_request(prompt, response_format=response_format,
                                                    tagged=tagged, structured=structured)
-    schema = {}
+    schema = {"format":json_schema} if json_schema else {}
     if structured and targets:
         schema["format"] = {"type": "object", "properties": {k: {"type": "string"} for k in targets},
                             "required": list(targets), "additionalProperties": False}
