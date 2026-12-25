@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -167,6 +168,17 @@ def route_for(model, purpose, payload_hash):
     return route
 
 
+def _reject_mismatch(audit, expected, actual):
+    # Never persist provider error strings, arbitrary identifiers, or content.
+    if audit is not None:
+        safe = (isinstance(actual, str) and len(actual) <= 96
+                and re.fullmatch(r"(?:nvidia/)?nemotron-[0-9]+(?:[.][0-9]+)?(?:-[a-z0-9]{1,12}){1,8}", actual)
+                and "nvapi" not in actual)
+        write_json(audit, dict(model=expected, error_kind="model_mismatch",
+                               returned_model=actual if safe else None))
+    raise RouteBlocked("Provider model changed")
+
+
 def external_complete(model, prompt, *, purpose, system="", target_words, timeout=90, audit=None, temperature=.4, before_send=None):
     temperature = local_rewriter.validate_temperature(temperature)
     payload_hash = fingerprint([system, prompt])
@@ -246,7 +258,7 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
                         raise RouteBlocked("Provider stream failed")
                     if chunk.get("model"):
                         if chunk["model"] != route["model_id"]:
-                            raise RouteBlocked("Provider model changed")
+                            _reject_mismatch(audit, route["model_id"], chunk["model"])
                         matched = True
                     for choice in chunk.get("choices", []):
                         if finish or choice.get("index", 0) != 0:
@@ -269,7 +281,7 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
         if result.get("error") or len(result.get("choices", [])) != 1:
             raise RouteBlocked("Invalid completion count")
         if result.get("model") != route["model_id"]:
-            raise RouteBlocked("Provider model changed")
+            _reject_mismatch(audit, route["model_id"], result.get("model"))
         if audit is not None:
             usage = result.get("usage") or {}
             write_json(audit, {"model": result.get("model"), "purpose": purpose, "stream": body["stream"],

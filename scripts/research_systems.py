@@ -142,8 +142,12 @@ def execute(bus, task, data, recipe):
             from scripts.wqrm_shadow import SHADOW
             from scripts.research_signals import signals
 
+            deadline = started + 55 - elapsed
+
             def utility(t):
-                w = SHADOW.score(draft, t)
+                w = SHADOW.score(draft, t, deadline=deadline)
+                if w["status"] != "ok":
+                    raise ValueError("Incomplete rerank")
                 s = signals(draft, t, data.get("context_before", ""))
                 return (w.get("delta") or 0) + 0.1 * s["antislop_delta"] + 0.2 * s["style_continuity_delta"]
 
