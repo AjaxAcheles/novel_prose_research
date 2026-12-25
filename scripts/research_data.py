@@ -92,14 +92,14 @@ if __name__ == "__main__":
     print(verify_separation())
 
 
-def panel(source):
+def panel(source, *, explore_only=False):
     """Track A. Use just one representative per grouped task. No human rewrite in the scene."""
     if source not in ("lamp", "helpsteer3", "iterater-doc", "iterater-sent"):
         raise ValueError("Unapproved real edits")
     scenes = {}
     panels = {"explore": [], "confirm": []}
     used = set()
-    for role in panels:
+    for role in (("explore",) if explore_only else panels):
         for row in pairs(role, source):
             n = len(row["before"].split())
             if row["component"] in used or not 50 <= n <= 1400:

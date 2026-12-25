@@ -37,7 +37,9 @@ class Transport:
         self.arm = "base"
         self.publish = lambda: None
         self.stopping = False
-        self.credential = None if simulator else os.environ.pop("NVIDIA_API_KEY", None)
+        self.ollama = contract.get("ollama")
+        self.daily_folder = local(self.authority, "_daily_local" if self.ollama else "_daily")
+        self.credential = None if simulator or self.ollama else os.environ.pop("NVIDIA_API_KEY", None)
 
     def usage(self):
         p = self.ledger.root / "reservations.json"
@@ -67,7 +69,7 @@ class Transport:
 
     def reserve_day(self, key):
         today = datetime.now(timezone.utc).date().isoformat()
-        folder = self.root if self.simulator else local(self.authority, "_daily")
+        folder = self.root if self.simulator else self.daily_folder
         with transaction(folder, today, {"ids": [], "limit": self.config["daily"]}) as state:
             if state["limit"] != self.config["daily"] or (
                 key not in state["ids"] and len(state["ids"]) >= state["limit"]
@@ -102,6 +104,16 @@ class Transport:
                 if self.simulator:
                     mark()
                     return self.simulator(stage, payload, settings)
+                if self.ollama:
+                    from scripts import research_ollama
+                    try:
+                        return research_ollama.complete(self.ollama, model, payload, settings, mark,
+                                                        audit, min(self.check(), 300))
+                    except (OSError, ValueError, ProposerError) as exc:
+                        if not audit.exists():
+                            write_json(audit, dict(channel="ollama", failure_kind=type(exc).__name__,
+                                                   provider_invoked=dispatched))
+                        raise Pause("delivery" if dispatched else "route") from None
                 try:
                     if not self.credential or not self.credential.startswith("nvapi-"):
                         raise Pause("credential")
@@ -174,6 +186,9 @@ class Transport:
                 return True
             proof = read_json(audit)
             if resource == "writer":
+                if self.ollama:
+                    from scripts.research_ollama import valid
+                    return valid(self.ollama, proof, model, payload, settings, text)
                 return (
                     proof["finish_reason"] == "stop"
                     and proof["model"] == model.split("/", 1)[1]
@@ -226,7 +241,7 @@ class Transport:
             or index not in range(recipe["calls"])
         ):
             raise ValueError("Writer scope")
-        if not self.simulator:
+        if not self.simulator and not self.ollama:
             path = local(self.authority, "writer-holds.json")
             if path.exists() and recipe["writer"] in read_json(path):
                 raise Pause("unavailable")

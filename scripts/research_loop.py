@@ -58,19 +58,21 @@ def registry(adapter):
 
 def config(args, dev):
     caps = dict(writer=args.max_writer_calls, judge=args.max_judge_calls, research=args.max_proposer_calls)
-    writers = args.free_writer or [providers.LIGHTNING]
+    tag = getattr(args, "local_ollama_model", None)
+    writers = ["ollama/" + tag] if tag else args.free_writer or [providers.LIGHTNING]
+    daily = args.local_daily_writer_calls if tag else args.daily_writer_calls
     size = args.screen_size if args.screen_size is not None else (2 if args.offline_loop else 5)
     if (
         not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", args.campaign_id or "")
         or not all(
-            type(n) is int and n > 0 for n in [*caps.values(), args.daily_writer_calls, args.wall_seconds]
+            type(n) is int and n > 0 for n in [*caps.values(), daily, args.wall_seconds]
         )
         or args.interval_seconds < 0
         or not 2 <= size <= 16
         or args.offline_loop
         and size != 2
         or len(set(writers)) != len(writers)
-        or not set(writers) <= set(providers.RESEARCH_WRITERS)
+        or (not tag and not set(writers) <= set(providers.RESEARCH_WRITERS))
     ):
         raise ValueError(
             "Require campaign ID, explicit positive run/day/wall caps, valid writers and screen size"
@@ -108,7 +110,7 @@ def config(args, dev):
         track=getattr(args, "edit_source", None) or "dev",
         offline=args.offline_loop,
         rounds=None if args.until_budget else args.rounds,
-        daily=args.daily_writer_calls,
+        daily=daily,
         caps=caps,
         wall=args.wall_seconds,
         size=size,
@@ -191,7 +193,7 @@ def run(bus, index, scenes, explore, reserve, started):
     evidence.seed(shared, index)
     if cfg["version"] == v3.VERSION:
         v3.import_lessons(shared, index)
-    global_store = root if bus.simulator else local(v3.authority(root, cfg), "_daily")
+    global_store = root if bus.simulator else bus.daily_folder
     status = dict(
         version=cfg["version"],
         offline=cfg["offline"],
@@ -463,8 +465,9 @@ def campaign(adapter, args, dev):
     source = getattr(args, "edit_source", None)
     if args.offline_loop and source:
         raise ValueError("Simulation cannot claim real confirmations")
+    tag = getattr(args, "local_ollama_model", None)
     if source:
-        scenes, explore, reserve = data.panel(source)
+        scenes, explore, reserve = data.panel(source, explore_only=True) if tag else data.panel(source)
         if args.first_lever == "portfolio":
             # Explicitly stratify the opening screen on baseline opportunity only.
             # Preserve the remainder, and never reorder confirmation by targetability.
@@ -485,6 +488,10 @@ def campaign(adapter, args, dev):
     if spent:
         reserve = []
         scenes = {k: row for k, row in scenes.items() if k in explore or row["control"]}
+    if tag:
+        if not spent or not args.rd_v2 or source != "lamp" or args.free_writer or args.daily_writer_calls is not None:
+            raise ValueError("Invalid local-only campaign")
+        registered = read_json(v3.BASE/"track-a/confirmation/summary.json")["combined"]["lamp"]["n"]
     cfg = config(args, dev if not args.offline_loop else {t: s["revision"] for t, s in scenes.items()})
     if not args.offline_loop and not source:
         # Favor targetable assignments, retaining the rest for coverage experiments.
@@ -500,7 +507,7 @@ def campaign(adapter, args, dev):
     cfg.update(explore=digest(explore), reserve=digest(reserve))
     root = local(adapter.root, "runs/novel_prose/rewrite-research/" + args.campaign_id)
     if getattr(args,"rd_v2",False):
-        v3.bind(cfg, registered)
+        v3.bind(cfg, registered, tag=tag)
         if root.exists():
             raise ValueError("Campaign ID used in historical namespace")
         root = v3.root_for(args.campaign_id,cfg["offline"])
@@ -518,7 +525,10 @@ def campaign(adapter, args, dev):
             receipt["output"]=str(root.relative_to(adapter.root))
         print(json.dumps(receipt))
         return 0
-    if not args.offline_loop:
+    if tag:
+        from scripts.research_ollama import verify
+        verify(cfg["ollama"])
+    elif not args.offline_loop:
         for writer in cfg["writers"]:
             require_probe(writer)
         holds = local(v3.authority(root,cfg), "writer-holds.json")

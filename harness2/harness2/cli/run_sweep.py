@@ -83,6 +83,8 @@ def _build_parser() -> argparse.ArgumentParser:
     for key in ("max-writer-calls", "max-judge-calls", "max-proposer-calls", "daily-writer-calls", "wall-seconds", "screen-size"):
         g.add_argument("--" + key, type=int)
     g.add_argument("--free-writer", action="append")
+    g.add_argument("--local-ollama-model", help="Installed loopback-only model tag for one rd-v2 screen")
+    g.add_argument("--local-daily-writer-calls", type=int)
     g.add_argument("--first-lever", choices=("temperature", "auto", "portfolio"))
     g.add_argument("--edit-source", choices=("lamp","helpsteer3","iterater-doc","iterater-sent"))
     g.add_argument("--offline-loop", action="store_true")
@@ -154,6 +156,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(args: argparse.Namespace) -> int:
+    if args.local_ollama_model is not None or args.local_daily_writer_calls is not None:
+        if (not args.local_ollama_model or args.local_daily_writer_calls != 10 or
+                not args.rd_v2 or args.free_writer or args.daily_writer_calls is not None
+                or args.offline_loop or args.edit_source != "lamp" or args.rounds != 1
+                or not (args.campaign_id or "").startswith("rd-lamp-local-")):
+            raise ValueError("Require a distinct, local-only rd-v2 LAMP campaign and separate daily cap")
     args.until_budget = args.rounds is None and args.continuous
     if args.rounds is None:
         args.rounds = 1

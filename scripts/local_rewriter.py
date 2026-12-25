@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from harness2.core.proposer import ProposerError
 from scripts.prose_common import write_json
@@ -49,12 +49,19 @@ def _save_audit(path, record, *, capture_text=False):
         write_json(path, record)
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise WriterRequestError("redirect", "Ollama redirects are prohibited")
+
+
 def _request(path, payload=None, *, timeout):
+    if OLLAMA_URL != "http://127.0.0.1:11434" or path not in ("/api/chat", "/api/tags"):
+        raise WriterRequestError("endpoint", "Local Ollama endpoint required")
     data = None if payload is None else json.dumps(payload).encode()
     request = Request(OLLAMA_URL + path, data=data, headers={"Content-Type": "application/json"})
     try:
         # The rewrite bridge communicates only with the local, uncredentialed server.
-        with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=timeout) as response:
             result = json.load(response)
     except HTTPError as exc:
         raise WriterRequestError("http_error", f"Local Ollama HTTP {exc.code}", status=exc.code) from exc
@@ -205,7 +212,7 @@ def validate_temperature(temperature):
 
 def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, num_predict=4096,
              stop=(), tagged=False, structured=False, response_format=None, draft_words=None,
-             target_words=None, model_digest=None, capture_text=False, temperature=.4):
+             target_words=None, model_digest=None, capture_text=False, temperature=.4, before_send=None):
     name = model_name(model)
     if capture_text and (not audit.parent.is_dir() or audit.parent.stat().st_mode & 0o077):
         raise WriterTransportError("audit_directory", "Raw writer trace requires a private audit directory",
@@ -254,6 +261,8 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
         # This registry build declares a ChatML template but omits stop parameters.
         options["stop"] = [*options.get("stop", []), "<|im_start|>", "<|im_end|>", "[INST]", "[/INST]", "</s>"]
     started = time.monotonic()
+    if before_send is not None:
+        before_send()
     try:
         result = _request("/api/chat", {"model": name, "messages": messages, "stream": False, **schema,
                                        "keep_alive": "5m", "options": options,
@@ -267,6 +276,21 @@ def complete(model, prompt, *, system="", audit: Path, timeout=900, seed=None, n
                     capture_text=capture_text)
         raise WriterTransportError("provider_error", str(exc) if isinstance(exc, WriterRequestError) else "Local writer request failed",
                                    provider_invoked=True) from exc
+    if before_send is not None:
+        error = None
+        if result.get("model") != name:
+            error = "model_mismatch"
+        elif result.get("done") is not True or result.get("done_reason") not in ("stop", "length"):
+            error = "invalid_completion"
+        elif not isinstance(result.get("message"), dict):
+            error = "invalid_message"
+        elif result["message"].get("thinking") or re.search(
+                r"</?think>", str(result["message"].get("content", "")), re.I):
+            error = "unexpected_reasoning"
+        if error:
+            _save_audit(audit, dict(channel="ollama", model=name, model_digest=model_digest,
+                                    failure_kind=error, provider_invoked=True, generation_options=options))
+            raise WriterTransportError(error, "Invalid local completion", provider_invoked=True)
     message = result.get("message") or {}
     answer = message.get("content")
     diagnostics = {"response_format": "structured" if schema else "tagged" if tagged else "plain",

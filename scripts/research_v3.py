@@ -1,6 +1,7 @@
 """rd-v2 integration. Separate output namespaces, shared real writer authority."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 import os
 
 from scripts import research_cpu_portfolio as cpu, research_evidence as evidence
@@ -40,8 +41,16 @@ def live_gate(cfg, resume=False):
         raise ValueError("Missing free writing route")
 
 
-def bind(cfg, registered):
-    if cfg["writers"] != [providers.LIGHTNING] or cfg["first"] != "portfolio":
+def bind(cfg, registered, *, tag=None):
+    if tag:
+        from scripts import local_rewriter, research_ollama
+        from scripts.research_split import sha
+        if (cfg["offline"] or cfg["writers"] != ["ollama/" + tag] or cfg["first"] != "portfolio"
+                or not cfg["campaign"].startswith("rd-lamp-local-")):
+            raise ValueError("Invalid local portfolio")
+        cfg["ollama"] = research_ollama.contract(tag)
+        cfg["identity"] = digest([cfg["identity"], cfg["ollama"], sha(Path(local_rewriter.__file__))])
+    elif cfg["writers"] != [providers.LIGHTNING] or cfg["first"] != "portfolio":
         raise ValueError("rd-v2 requires the single Lightning portfolio")
     if not cfg["offline"]:
         if (
