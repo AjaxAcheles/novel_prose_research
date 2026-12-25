@@ -58,6 +58,8 @@ def import_lessons(shared, index):
 
 
 def recent(shared, index, family):
+    if not (shared / "verified.json").exists():
+        return []
     entries = read(shared / "verified.json")["entries"]
     return index.check(
         memory.retrieve(
@@ -81,9 +83,14 @@ def echo_only(row):
 
 
 def diagnostics(summary, rows):
+    from scripts.research_contracts import attribution
+
+    summary.update(attribution(rows))
     pure = sum(echo_only(r) for r in rows.values())
     summary["echo_only_inputs"] = pure
-    summary["veto"] = sum(r["result"]["outcome"] == "veto" and not echo_only(r) for r in rows.values())
+    summary["veto"] = sum(
+        r["result"]["outcome"] in ("veto", "validator_veto") and not echo_only(r) for r in rows.values()
+    )
     summary["rejected_changes"] = sum(
         sum(r["result"].get("diagnostics", {}).get("validator_vetoes", {}).values())
         for r in rows.values()
@@ -330,6 +337,8 @@ def contract(state, model, phase, authority):
     focus = FOCUSES[(state["high"] + state["no_yield"]) % len(FOCUSES)]
     if state.get("last_nudge"):
         focus += " Prior observation: " + state["last_nudge"]
+    from scripts.research_contracts import opportunity
+
     cfg["watch"] = dict(
         sequence=n,
         phase=phase,
@@ -337,7 +346,7 @@ def contract(state, model, phase, authority):
         initial=initial,
         authority=authority,
         focus=focus,
-        opportunities=rd4.opportunity(scenes, tasks),
+        opportunities=opportunity(scenes, tasks, selection=initial["active"]["editor"]["selection"]),
         inputs=[digest(cases.project_inputs(scenes[t])) for t in tasks],
     )
     return cfg

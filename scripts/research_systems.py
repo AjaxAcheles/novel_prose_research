@@ -92,6 +92,7 @@ def program(recipe, data, action, *, items=None, text=None):
         dict(
             action=action,
             method=recipe["paradigm"],
+            original_draft=data["ai_draft"],
             draft=text if text is not None else data["ai_draft"],
             context_before=data.get("context_before", ""),
             items=items or [],
@@ -129,8 +130,9 @@ def execute(bus, task, data, recipe):
         elapsed += time.monotonic() - started
         reply = bus.write(task, recipe, prompt, words, i)
         started = time.monotonic()
-        looped = degeneration(reply)
-        ok = not looped and validate_full(reply, draft)
+        wrapped=reply.lstrip().startswith(("{","[","```"))
+        looped = not wrapped and degeneration(reply)
+        ok = not wrapped and not looped and validate_full(reply, draft)
         attempts.append(
             dict(
                 index=i,
@@ -145,6 +147,11 @@ def execute(bus, task, data, recipe):
             malformed += 1
             break
         replies.append(reply.strip())
+        if i==0 and recipe["calls"]==2:
+            from scripts.evaluate_prose import constraints
+            if (reply.strip()==draft.strip() or constraints(data,dict(
+                rewritten_text=reply.strip(),llm_calls=1,local_cpu_seconds=elapsed))):
+                break
     raw = replies[-1] if replies else draft
     revised = raw if not malformed else draft
     try:

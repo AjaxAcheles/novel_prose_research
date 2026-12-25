@@ -74,8 +74,9 @@ def reconcile(root, cfg, items):
             raise Pause("integrity")
         if ledger["slots"][digest([a, task, stage, r["index"], resource])]["key"] != slot:
             raise Pause("integrity")
-        if resource != "writer":
-            route, effort = roles.spec(resource, stage)
+        sprint = cfg.get("sprint")
+        if resource != "writer" or sprint:
+            route, effort = roles.spec(resource, stage, sprint=sprint)
             if (
                 model != route
                 or proof.get("channel") + "/" + proof.get("model") != route
@@ -83,14 +84,15 @@ def reconcile(root, cfg, items):
                 or r["settings"]["reasoning_effort"] != effort
                 or proof["role"] != stage
                 or proof["prompt_digest"] != r["prompt"]
+                or (sprint and proof.get("campaign") != sprint)
             ):
                 raise Pause("integrity")
             argv = (
-                roles.options(stage)
-                if resource == "research"
+                roles.options(stage, resource=resource, sprint=sprint)
+                if resource == "research" or sprint
                 else roles.iso._codex_options(model.split("/", 1)[1], edit=False)
             )
-            if proof["argv_digest"] != roles.validate_args(resource, stage, argv):
+            if proof["argv_digest"] != roles.validate_args(resource, stage, argv, sprint=sprint):
                 raise Pause("integrity")
         if r["status"] == "refused":
             continue
@@ -103,7 +105,7 @@ def reconcile(root, cfg, items):
             or ans["checksum"] != digest(ans["response"])
         ):
             raise Pause("integrity")
-        if resource == "writer":
+        if resource == "writer" and not sprint:
             if (
                 model != cfg["writers"][0]
                 or proof.get("model") != model.split("/", 1)[1]
@@ -153,7 +155,7 @@ def changed(a, b):
     ]
 
 
-def observe(root, cfg, report):
+def observe(root, cfg, report, *, record_issue=issue):
     """Keep the full audit locally and a concise readable queue for the supervisor."""
     rd = root / "round-000001"
     snap = transport.checked(read(rd / "snapshot.json"))
@@ -186,7 +188,7 @@ def observe(root, cfg, report):
     notes = []
 
     def add(code, level, evidence, source, remedy, scope=""):
-        notes.append(issue(code, level, context + scope, evidence, source, remedy))
+        notes.append(record_issue(code, level, context + scope, evidence, source, remedy))
 
     for arm, recipe in arms.items():
         for task in tasks:
@@ -223,7 +225,15 @@ def observe(root, cfg, report):
             def flag(code, level, problem, source, next_step):
                 add(code, level, problem + " · " + evidence, source, next_step, scope)
 
-            if r.get("runtime_error"):
+            if r["outcome"] == "terminal_length":
+                flag(
+                    "length",
+                    "medium",
+                    "Provider ended at the token limit.",
+                    "research_watch_transport.py",
+                    "Terminal reply, no retry.",
+                )
+            elif r.get("runtime_error"):
                 flag(
                     "editor_error",
                     "high",

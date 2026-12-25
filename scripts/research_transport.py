@@ -252,7 +252,7 @@ class Transport:
         if context is not None or not label.endswith(("-json-1", "-json-2", "-json-3")):
             raise ValueError("Unapproved judging channel")
         stage = ("rating" if label.startswith("independent-") else "fidelity") + "-" + digest(label)
-        return SimpleNamespace(text=self.request("judge", stage, JUDGE, {}, prompt, int(label[-1])))
+        return SimpleNamespace(text=self.request("judge", stage, self.model, {}, prompt, int(label[-1])))
 
     def write(self, task, recipe, prompt, words, index):
         if (

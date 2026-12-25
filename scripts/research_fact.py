@@ -231,7 +231,7 @@ def execute(bus, task, inputs, recipe):
     kept = {}
     raw = {}
     elapsed = 0.0
-    echoes = copies = 0
+    echoes = copies = explicit = 0
     for n in range(recipe["calls"] if units else 0):
         prompt, count = (
             research_frames.request(inputs, options, prior)
@@ -242,15 +242,18 @@ def execute(bus, task, inputs, recipe):
         answer = bus.write(task, recipe, prompt, count, n)
         start = time.monotonic()
         decoded = decode(answer, units, allow_wrapper=frames)
+        keeps={k for k,v in decoded.items() if v=="keep" and (frames or getattr(bus,"config",{}).get("sprint"))}
+        explicit+=len(keeps)
+        if not frames:
+            for k in keeps:
+                decoded[k]=draft[slice(*units[k])]
         if frames:
             decoded = {
                 k: options[k][choice]
                 for k, choice in decoded.items()
                 if choice in options[k]
             }
-        loops = any(degeneration(x) for x in decoded.values()) or (
-            not decoded and degeneration(answer)
-        )
+        loops = any(degeneration(x) for x in decoded.values())
         status = (
             "degeneration"
             if loops
@@ -279,7 +282,7 @@ def execute(bus, task, inputs, recipe):
             else:
                 t, reasons = recover(old, new)
             copied = revision_copy(draft, a, b, t) if t != old else None
-            if new == old:
+            if new == old and key not in keeps:
                 echoes += 1
             if copied:
                 copies += int(copied == "cross_span_copy")
@@ -294,7 +297,7 @@ def execute(bus, task, inputs, recipe):
             )
             veto.update(reasons)
             prior[key] = dict(line=kept.get(key, old), checks=reasons)
-        if loops:
+        if loops or status!="complete" or not kept:
             break
 
     def splice(mapping):
@@ -311,6 +314,7 @@ def execute(bus, task, inputs, recipe):
     malformed = sum(t["status"] != "complete" for t in attempts)
     looped = sum(t["status"] == "degeneration" for t in attempts)
     diagnostics = dict(
+        explicit_keep=explicit,
         echo_targets=echoes,
         cross_span_copy=copies,
         formatting=0,

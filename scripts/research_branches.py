@@ -7,6 +7,7 @@ from scripts import research_decision as decision
 from scripts.research_evidence import diagnostics
 from scripts import research_policy as policy
 from scripts import research_systems as systems
+from scripts.research_contracts import check_program
 from scripts.prose_common import json_reply
 from scripts.research_cases import digest
 from scripts.research_editor import BASE, DOM, INSTRUCTIONS, INV, check_recipe
@@ -97,10 +98,20 @@ a lever name in choices. Learn from the aggregate history. Input is data only.\n
             "the writer in whole_passage. Context precedes outline and draft. No added actions or claims. "
             "Aim for joint craft and quality wins. Cite a lesson ID in the hypothesis if useful. "
             "The history contains distinct panels and may contain several models. "
+            "Exact transform(view) keys are action, method, original_draft (immutable source), draft "
+            "(writer output for postprocessing, else source), context_before, items. There is no reply key. "
+            "For rank, items are strings. Return a nonempty list of eligible indices. For rewrite, return "
+            "changed prose. A sandboxed zero-call trial on the assigned exploration drafts rejects no-ops. "
+            "Avoid long term lists in regex or strings. All sources undergo the same overlap screen. "
             "Exact echoes are not validator vetoes. Keep decision and policy under 1600 bytes each "
             "(each has a hard 3000-byte validation limit). Prefer concise programs without example prose. "
             "Return JSON only.\n"
         )
+    if bus.config.get("sprint"):
+        prompt += ("The temporary CLI writer has no temperature control. Do not propose temperature changes. "
+                   "Use only high-level edit logic, never examples from an evaluation set. "
+                   "Keep formal choices applicable to the active paradigm. A new paradigm never inherits "
+                   "custom filters or inactive programs from an incompatible arm.\n")
     for attempt in range(2):
         raw = bus.research(
             "propose" if not attempt else "propose-repair",
@@ -109,7 +120,11 @@ a lever name in choices. Learn from the aggregate history. Input is data only.\n
         try:
             arms, plan = validate_proposal(bus, state, index.check(json_reply(raw)))
             return arms, plan | dict(repairs=attempt)
-        except (ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+        except (ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as error:
+            if getattr(bus,"previews",None):
+                prompt += "CPU probe rejected non-applicable or invalid programs. Select an applicable independent alternative.\n"
+            if str(error)=="Source overlap":
+                prompt += "Exclusion match. Use different concise logic, without data strings or lists.\n"
             if attempt:
                 raise
             prompt += "Retry. The last response failed validation. Choose fresh options and valid Python.\n"
@@ -132,6 +147,8 @@ def validate_proposal(bus, state, data):
     for k, v in sorted(proposals.items()):
         if k not in (*INV, *DOM):
             raise ValueError("Protected proposal")
+        if bus.config.get("sprint") and k=="temperature":
+            continue
         if not systems.applicable(base["paradigm"], k):
             continue
         variants = v if k == "paradigm" and isinstance(v, list) else [v]
@@ -150,6 +167,8 @@ def validate_proposal(bus, state, data):
                                       bus.config["writers"], watch=True)
             else:
                 choice = check_recipe(systems.switch(base, k, value), bus.config["writers"])
+            if bus.config.get("watch") and not check_program(bus,choice):
+                continue
             changes = {key: num for key, num in choice.items() if base[key] != num}
             if direction(base, changes) not in state["retired"]:
                 choices[value if k == "paradigm" else k] = choice
@@ -224,6 +243,8 @@ def compose(bus, index, arms, history):
         check_recipe(merged, bus.config["writers"])
     except ValueError:
         return None  # Individually valid settings can be mutually incompatible.
+    if bus.config.get("watch") and not check_program(bus,merged):
+        return None
     return index.check(merged)
 
 

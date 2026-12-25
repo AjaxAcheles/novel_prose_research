@@ -202,15 +202,20 @@ def run(bus, index, scenes, explore, reserve, started):
     bounded = cfg.get("study") == rd4.STUDY
     watch = cfg.get("watch")
     shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
-    evidence.seed(shared, index)
-    if cfg["version"] == v3.VERSION:
+    if watch:
+        from scripts import research_watch as continuous
+    if cfg.get("sprint"):
+        if reserve or bus.simulator or cfg["sprint"]!="codex-sprint-01":
+            raise ValueError("Isolated exploration only")
+    else:
+        evidence.seed(shared, index)
+    if cfg["version"] == v3.VERSION and not cfg.get("sprint"):
         v3.import_lessons(shared, index)
         if cfg.get("study") or watch:
             rd3.import_verified(shared,index)
         if bounded or watch:
             rd4.import_lessons(shared, index)
         if watch:
-            from scripts import research_watch as continuous
             continuous.import_lessons(shared, index)
     global_store = root if bus.simulator else bus.daily_folder
     status = dict(
@@ -320,6 +325,10 @@ def run(bus, index, scenes, explore, reserve, started):
                 recent = continuous.recent(shared, index, family)
             return index.check(list({l["hash"]: l for l in recent + carried}.values()))
 
+        if watch:
+            bus.samples = (scenes,tasks)
+            bus.previews = {}
+
         def design():
             # Another campaign can publish while a proposal is waiting on quota.
             lessons = index.check(freeze(folder / "lessons.json", read_lessons))
@@ -358,6 +367,10 @@ def run(bus, index, scenes, explore, reserve, started):
         if bounded:
             rd4.validate_snapshot(snapshot, tasks, expected, scenes)
         arms, plan = snapshot["arms"], snapshot["plan"]
+        if watch:
+            from scripts.research_contracts import check_program
+            if not all(check_program(bus,recipe) for recipe in arms.values()):
+                raise Pause("no_applicable_program")
         status.update(action="screen", lever=plan["lever"])
         status["temperature"] = [arms[a]["temperature"] for a in ("base", "challenger")]
         status["calls"] = [arms[a]["calls"] for a in ("base", "challenger")]

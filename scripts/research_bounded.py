@@ -356,6 +356,8 @@ def execute(bus, task, inputs, recipe):
     prior = None
     attempts = []
     elapsed = 0.0
+    explicit = 0
+    first_keeps = 0
     text = raw = draft
     history = []
     for n in range(recipe["calls"] if units else 0):
@@ -363,7 +365,14 @@ def execute(bus, task, inputs, recipe):
         elapsed += time.monotonic() - start
         answer = bus.write(task, recipe, prompt, words, n)
         start = time.monotonic()
-        decoded = fact.decode(answer, units, allow_wrapper=True)
+        decoded = fact.decode(answer, units, allow_wrapper=not getattr(bus,"config",{}).get("sprint"))
+        if prior is not None or getattr(bus,"config",{}).get("sprint"):
+            keeps = {k for k,v in decoded.items() if v=="keep"}
+            explicit += len(keeps)
+            if prior is None:
+                first_keeps=len(keeps)
+                for k in keeps:
+                    decoded[k] = draft[slice(*units[k][:2])]
         if prior is not None:
             decoded = {
                 k: prior[k] if v == "v1" else draft[units[k][0] : units[k][1]]
@@ -373,7 +382,7 @@ def execute(bus, task, inputs, recipe):
         text, trial, history = apply(draft, units, decoded, method)
         if not n:
             raw = trial
-        loops = any(degeneration(x) for x in decoded.values()) or (not decoded and degeneration(answer))
+        loops = any(degeneration(x) for x in decoded.values())
         complete = decoded.keys() == units.keys()
         attempts.append(
             dict(
@@ -386,7 +395,7 @@ def execute(bus, task, inputs, recipe):
                 choices=history,
             )
         )
-        if loops or text == draft:
+        if loops or text == draft or not complete:
             break
         prior = {r["target"]: r["proposed"] if r["retained"] else r["original"] for r in history}
     malformed = sum(a["status"] != "complete" for a in attempts)
@@ -394,7 +403,8 @@ def execute(bus, task, inputs, recipe):
     retained = sum(rec["retained"] for rec in history)
     veto = Counter(rule for a in attempts for rec in a["choices"] for rule in rec["reasons"])
     info = dict(
-        echo_targets=sum(r["original"] == r["proposed"] for r in attempts[0]["choices"])
+        explicit_keep=explicit,
+        echo_targets=sum(r["original"] == r["proposed"] for r in attempts[0]["choices"])-first_keeps
         if attempts
         else 0,
         cross_span_copy=veto["cross_span_copy"],

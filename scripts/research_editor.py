@@ -69,8 +69,9 @@ def check_recipe(recipe, writers, *, watch=False):
 
 
 class EditorError(ValueError):
-    def __init__(self, calls):
+    def __init__(self, calls, kind="invalid"):
         self.calls = calls
+        self.kind = kind
 
 
 def choose(source, items, calls=0):
@@ -195,15 +196,28 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     elapsed = time.monotonic() - start
     replies = []
     attempts = []
+    explicit = 0
     for n in range(recipe["calls"] if targets else 0):
         prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None)
         answer = bus.write(task, recipe, prompt, count, n)
-        status, parts = revision.parse(answer, targets)
+        if bus.config.get("sprint"):
+            from scripts.research_sprint import slot_keeps
+            parsed, count_kept = slot_keeps(answer,draft,targets)
+            explicit += count_kept
+        else:
+            parsed = answer
+        status, parts = revision.parse(parsed, targets)
         attempts.append(dict(index=n, prompt=digest(prompt), response=digest(answer), status=status,
                              attempted_chars=len(answer), attempted_words=len(answer.split())))
         if status != "complete" or any(len(x) > 1300 for x in parts):
+            if status=="complete":attempts[-1]["status"]="oversize"
             break
         replies.append(parts)
+        if bus.config.get("sprint") and not any(
+            not revision_copy(draft,a,b,x) and compatible(draft[a:b],x,recipe["validator"])
+            for (a,b),x in zip(targets,parts)
+        ):
+            break
     veto = Counter()
     stats = dict(
         echo_targets=0,
@@ -224,7 +238,7 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         raw.append(dict(start=a, end=b, text=replies[-1][i]))
         candidates = list(enumerate(replies, 1))
         if recipe["recovery"] != "best-of-two":
-            candidates = candidates[-1:] if len(replies) == recipe["calls"] else []
+            candidates = candidates[-1:] if len(replies) == recipe["calls"] or bus.config.get("sprint") else []
         for index, parts in reversed(candidates):
             part = parts[i]
             reasons = []
@@ -287,6 +301,8 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
                  attempted_words=sum(a["attempted_words"] for a in attempts),
                  attempted_chars=sum(a["attempted_chars"] for a in attempts),
                  writer_accepted_targets=len(output["applied"]))
+    if bus.config.get("sprint"):
+        stats.update(explicit_keep=explicit,echo_targets=max(0,stats["echo_targets"]-explicit))
     # Preserve exact sealed-loop-v1 result shapes for historical offline replay.
     extra = {} if bus.config.get("version") == "sealed-loop-v1" else {"diagnostics": stats}
     return dict(
@@ -305,7 +321,7 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
             "no_target"
             if not targets
             else "invalid"
-            if len(replies) < recipe["calls"]
+            if len(replies) < len(attempts)
             else "rewrite"
             if rewritten != draft
             else "veto"
@@ -336,7 +352,8 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
     root = folder / arm
     rows = {}
     corpus = []
-    judge = evaluator.bind_ratings(bus, bus.root / "ratings/dev", identity)
+    rating_root = bus.authority if bus.config.get("sprint") else bus.root
+    judge = evaluator.bind_ratings(bus, rating_root / "ratings/dev", identity)
     for task in panel:
         bus.check()
         scene = scenes[task]
@@ -354,13 +371,16 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
             except EditorError as exc:
                 result = dict(
                     rewritten_text=data["ai_draft"],
-                    runtime_error="isolated editor rejected",
-                    outcome="invalid",
+                    runtime_error="terminal_length" if exc.kind=="terminal_length" else "isolated editor rejected",
+                    outcome=exc.kind,
                     retained_edit=0,
                     raw_edit=0,
                     llm_calls=exc.calls,
                     local_cpu_seconds=0,
                 )
+            if bus.config.get("sprint") or bus.config.get("watch"):
+                from scripts.research_contracts import attribute
+                attribute(result)
             item = dict(binding=binding, result=result)
             write_json(path, item | dict(receipt=digest(item)))
         if (bus.config.get("study") == "rd-v4" or bus.config.get("watch")) and result["local_cpu_seconds"] >= 60:
@@ -413,7 +433,10 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 )
             else:
                 try:
-                    j = evaluator.evaluate(
+                    evaluate = evaluator.evaluate
+                    if bus.config.get("sprint"):
+                        from scripts.research_sprint import evaluate
+                    j = evaluate(
                         data,
                         result,
                         None,

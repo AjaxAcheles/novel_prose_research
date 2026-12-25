@@ -234,7 +234,18 @@ class WatchTransport(Transport):
         self.daily_folder = self.authority
         self.ollama = contract.get("ollama")
         self.writer = contract["writers"][0]
-        if self.writer in LOCAL:
+        self.sprint = contract.get("sprint")
+        if self.sprint is not None:
+            if (
+                self.sprint != roles.SPRINT
+                or self.authority.name != roles.SPRINT
+                or self.ollama
+                or self.writer != roles.TERRA
+                or contract["judge"] != roles.ASTRA
+            ):
+                raise ValueError("Invalid temporary campaign")
+            self.model = roles.ASTRA
+        elif self.writer in LOCAL:
             if self.ollama != ollama.contract(self.writer.split("/", 1)[1]):
                 raise ValueError("Local model mismatch")
         elif self.writer not in EXTERNAL or self.ollama:
@@ -254,7 +265,7 @@ class WatchTransport(Transport):
         return seconds
 
     def research(self, stage, prompt):
-        model, _ = roles.spec("research", stage)
+        model, _ = roles.spec("research", stage, sprint=self.sprint)
         return self.request("research", stage, model, {}, prompt)
 
     def write(self, task, recipe, prompt, words, index):
@@ -265,6 +276,10 @@ class WatchTransport(Transport):
             or index not in range(recipe["calls"])
         ):
             raise ValueError("Writer scope")
+        if self.sprint:
+            from scripts.research_sprint import writer_prompt
+
+            prompt = writer_prompt(prompt)
         return self.request(
             "writer",
             "prose-" + digest(task),
@@ -278,7 +293,19 @@ class WatchTransport(Transport):
         seconds = self.check()
         if self.dispatch_counts()["in_flight_reservations"]:
             raise Pending("Unresolved reservation")
-        if resource == "writer":
+        if self.sprint:
+            expected, effort = roles.spec(resource, stage, sprint=self.sprint)
+            if model != expected or (
+                resource == "writer"
+                and (
+                    index not in (0, 1)
+                    or stage not in {"prose-" + digest(t) for t in self.config["watch"]["tasks"]}
+                )
+            ):
+                raise ValueError("Sprint role mismatch")
+            settings = settings | dict(role=stage, reasoning_effort=effort)
+            bucket = "codex"
+        elif resource == "writer":
             if (
                 model != self.writer
                 or not stage.startswith("prose-")
@@ -331,6 +358,11 @@ class WatchTransport(Transport):
                 self.publish()
 
             try:
+                if self.sprint:
+                    mark()
+                    return roles.invoke(
+                        resource, stage, payload, audit, min(self.check(), 900), sprint=self.sprint
+                    )
                 if resource != "writer":
                     mark()
                     return roles.invoke(resource, stage, payload, audit, min(seconds, 900))
@@ -353,6 +385,8 @@ class WatchTransport(Transport):
                     and re.search(r"quota|usage limit|rate limit|\b429\b", str(error), re.I)
                 ):
                     rejected = "quota"
+                elif self.sprint and proof.get("terminal") == "timeout":
+                    rejected = "timeout"
                 elif bucket in ("nvidia", "cline") and proof.get("http_status") in (401, 403, 404, 429):
                     rejected = "provider_refused"
                 elif (
@@ -372,6 +406,8 @@ class WatchTransport(Transport):
 
         def valid(reply):
             proof = read_json(audit)
+            if self.sprint:
+                return roles.valid(proof, resource, stage, payload, reply, sprint=self.sprint)
             if resource != "writer":
                 return roles.valid(proof, resource, stage, payload, reply)
             if self.ollama:
@@ -388,7 +424,7 @@ class WatchTransport(Transport):
             if rejected == "truncated":
                 from scripts.research_editor import EditorError
 
-                raise EditorError(index + 1) from None
+                raise EditorError(index + 1, "terminal_length") from None
             raise Pause(rejected) from None
         except ValueError as exc:
             if "ceiling" in str(exc):
@@ -397,4 +433,6 @@ class WatchTransport(Transport):
         if where:
             settle(where, slot, "verified", read_json(audit))
         self.publish()
+        if self.sprint and read_json(audit).get("quota_warning"):
+            raise Pause("quota")
         return result
