@@ -56,12 +56,57 @@ def check_cost(data, *, nvidia=False):
 
 
 RESEARCH_WRITERS = (LIGHTNING, "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nvidia/nemotron-3.5-bolt-e4b")
+CLINE_FREE = ("cline/z-ai/glm-5.3:free", "cline/google/gemma-4-26b-a4b-it:free")
+CLINE_ROOT = "https://api.cline.bot/api/v1"
 UNAVAILABLE = {"nvidia/nvidia/nemotron-3-ultra-550b-a55b": "404",
                "nvidia/moonshotai/kimi-k3.1-pro": "timeout", "nvidia/minimaxai/minimax-m3.1-flash": "timeout"}
 
 
+def cline_offer(model):
+    """Require a fixed free ID in both public catalogs and explicit, all-zero pricing."""
+    from datetime import timedelta
+
+    if model not in CLINE_FREE:
+        raise RouteBlocked("Not a pinned free writer")
+    name = model.split("/", 1)[1]
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def catalog(path):
+        with opener.open(CLINE_ROOT + path, timeout=25) as response:
+            raw = response.read(16_000_001)
+        if len(raw) > 16_000_000:
+            raise RouteBlocked("Incomplete pricing catalog")
+        items = [r for r in json.loads(raw)["data"] if r["id"] == name]
+        if len(items) != 1:
+            raise RouteBlocked("Missing or duplicate free offer")
+        return items[0], hashlib.sha256(raw).hexdigest()
+
+    model_info, _ = catalog("/models")
+    offer, page_hash = catalog("/ai/cline/models")
+    pricing = offer.get("pricing")
+    if (model_info.get("owned_by") != name.split("/")[0] or not model_info.get("created")
+            or model_info["created"] != offer.get("created") or offer.get("expiration_date")
+            or not isinstance(pricing, dict) or not {"prompt", "completion"} <= pricing.keys()):
+        raise RouteBlocked("Unverified free offer")
+    try:
+        if not check_cost({"price": pricing}):
+            raise RouteBlocked("Missing price")
+    except ChargeReported:
+        raise RouteBlocked("Free offer has a nonzero or invalid price") from None
+    now = datetime.now(timezone.utc)
+    return dict(offer_digest=fingerprint([name, pricing, model_info["created"]]),
+                pricing_page_sha256=page_hash, revision=fingerprint(model_info),
+                terms=CLINE_ROOT + "/ai/cline/models", endpoint=CLINE_ROOT + "/chat/completions",
+                upstream="cline", model_id=name, key_env="CLINE_API_KEY", purposes=["research-prose"],
+                zero_cost=True, training_retention_accepted=True,
+                retention="Writing requests only, per CONTROLLED_REWRITE_RUNBOOK",
+                verified_at=now.isoformat(), expires_at=(now+timedelta(minutes=5)).isoformat())
+
+
 def research_offer(model):
     """Public read-only verification, no key or inference. Never substitute another model."""
+    if model in CLINE_FREE:
+        return cline_offer(model)
     if model not in RESEARCH_WRITERS:
         raise RouteBlocked("Unavailable research writer")
     opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -190,8 +235,9 @@ def external_complete(model, prompt, *, purpose, system="", target_words, timeou
         raise RouteBlocked("Invalid bounded writer configuration")
     if purpose == "research-prose":
         from scripts.provisional_seed.revision import VERSION
+        key_name = "CLINE_API_KEY" if model in CLINE_FREE else "NVIDIA_API_KEY"
         if (system or not .2 <= temperature <= .9 or not prompt.startswith(VERSION+"\n")
-                or before_send is None or not audit or route.get("key_env") != "NVIDIA_API_KEY"):
+                or before_send is None or not audit or route.get("key_env") != key_name):
             raise RouteBlocked("Invalid sealed request")
         proof = research_offer(model)
         if any(route.get(k) != proof[k] for k in ("terms", "offer_digest", "revision", "upstream", "endpoint")):

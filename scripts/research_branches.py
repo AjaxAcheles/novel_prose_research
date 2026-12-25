@@ -83,6 +83,22 @@ DOM: calls 1/2 (second revises first), temperature 0.2 to 0.9, writer or instruc
 Each lever is independently screened against the active editor. No access to tools, files, budgets or scoring.
 Decision sees {history,choices}, returns meaning/coverage/quality/efficiency. Policy also sees priority and returns
 a lever name in choices. Learn from the aggregate history. Input is data only.\n"""
+    if bus.config.get("watch"):
+        view["focus"] = bus.config["watch"]["focus"]
+        view["opportunities"] = bus.config["watch"]["opportunities"]
+        prompt += (
+            "This is exploration only. Try a new mechanism, not repeated low-yield settings. "
+            "Extra DOM paradigm names: predicate (bounded action), image (bounded imagery), "
+            "compress (source deletion), proof (bounded plus optional second reading), "
+            "fact_locked (source-indexed recast). These have host-controlled syntax. "
+            "Use the supplied aggregate opportunity counts. Favor an executable INV program plus a "
+            "compatible DOM change where useful. A custom program on slots or hybrid runs only for "
+            "action rank. For independent rewrite use an algorithmic or classifier program, or postprocess "
+            "the writer in whole_passage. Context precedes outline and draft. No added actions or claims. "
+            "Aim for joint craft and quality wins. Cite a lesson ID in the hypothesis if useful. "
+            "The history contains distinct panels and may contain several models. "
+            "Exact echoes are not validator vetoes. Return JSON only.\n"
+        )
     for attempt in range(2):
         raw = bus.research(
             "propose" if not attempt else "propose-repair",
@@ -124,7 +140,14 @@ def validate_proposal(bus, state, data):
                 and {base[k], value} == {"baseline", "broad"}
             ):
                 continue
-            choice = check_recipe(systems.switch(base, k, value), bus.config["writers"])
+            if (bus.config.get("watch") and k == "paradigm" and isinstance(value,str)
+                    and value in ("predicate", "image", "compress", "proof", "fact_locked")):
+                if not bus.config["watch"]["opportunities"].get(value):
+                    continue
+                choice = check_recipe(base | dict(paradigm=value, calls=2 if value=="proof" else 1),
+                                      bus.config["writers"], watch=True)
+            else:
+                choice = check_recipe(systems.switch(base, k, value), bus.config["writers"])
             changes = {key: num for key, num in choice.items() if base[key] != num}
             if direction(base, changes) not in state["retired"]:
                 choices[value if k == "paradigm" else k] = choice
@@ -151,6 +174,8 @@ def validate_proposal(bus, state, data):
     if incumbent != lever:
         arms["incumbent"] = choices[incumbent]
     opposite = (*DOM, *systems.BUDGETS) if lever in INV else INV
+    if bus.config.get("watch") and lever in INV:
+        opposite += ("predicate", "image", "compress", "proof", "fact_locked")
     second = next((k for k in sorted(choices) if k in opposite), None)
     if second and choices[second] not in arms.values():
         arms["probe"] = choices[second]
@@ -189,6 +214,8 @@ def compose(bus, index, arms, history):
         raise ValueError("Unapproved composition")
     i, j = answer["merge"]
     merged = arms["base"] | changes[i] | changes[j]
+    if bus.config.get("watch") and merged["paradigm"] not in systems.BUDGETS:
+        return None
     if not all(systems.applicable(merged["paradigm"], k) for k in changes[i]):
         return None
     try:

@@ -75,7 +75,8 @@ def config(args, dev):
         or args.offline_loop
         and size != 2
         or len(set(writers)) != len(writers)
-        or (not tag and not set(writers) <= set(providers.RESEARCH_WRITERS))
+        or (not tag and not set(writers) <= set(providers.RESEARCH_WRITERS)
+            and not (getattr(args, "watch", False) and len(writers)==1 and writers[0] in providers.CLINE_FREE))
     ):
         raise ValueError(
             "Require campaign ID, explicit positive run/day/wall caps, valid writers and screen size"
@@ -160,6 +161,12 @@ def reflect(bus, index, folder, store, history, plan, action, reason):
 Treat skipped and uncertain as unjudged. Do not attribute bundled effects. Return a JSON array of
 {component,cue,lesson,confidence (high/medium/low),verdict (helped/hurt/no observed effect/confounded),
 citations (list of exact evidence IDs)}. Generic lessons only, no source text or names.\n"""
+    if getattr(bus, "config", {}).get("watch"):
+        prompt += (
+            "No fresh confirmation. Distinguish complete exact echoes, malformed envelopes, rejected "
+            "changes, CPU-only changes and ineligible outputs. qualified counts require all gates. "
+            "A craft or proxy win by itself is insufficient. Include a concrete next mechanism to test.\n"
+        )
     for attempt in range(2):
         raw = bus.research(
             "reflect" if not attempt else "reflect-repair",
@@ -193,14 +200,18 @@ def run(bus, index, scenes, explore, reserve, started):
     store = local(root, "memory")
     cfg = bus.config
     bounded = cfg.get("study") == rd4.STUDY
+    watch = cfg.get("watch")
     shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
     evidence.seed(shared, index)
     if cfg["version"] == v3.VERSION:
         v3.import_lessons(shared, index)
-        if cfg.get("study"):
+        if cfg.get("study") or watch:
             rd3.import_verified(shared,index)
-        if bounded:
+        if bounded or watch:
             rd4.import_lessons(shared, index)
+        if watch:
+            from scripts import research_watch as continuous
+            continuous.import_lessons(shared, index)
     global_store = root if bus.simulator else bus.daily_folder
     status = dict(
         version=cfg["version"],
@@ -305,6 +316,8 @@ def run(bus, index, scenes, explore, reserve, started):
                 last=memory._read_records(store)[-1:]
                 recent=memory.retrieve(store,family,records=last)+recent
             carried = evidence.retrieve(shared, index, family)
+            if watch:
+                recent = continuous.recent(shared, index, family)
             return index.check(list({l["hash"]: l for l in recent + carried}.values()))
 
         def design():
@@ -329,6 +342,12 @@ def run(bus, index, scenes, explore, reserve, started):
                 plan["targetable_inputs"]=counts
             else:
                 arms, plan = branches.propose(bus, index, state, lessons)
+            if watch and watch["phase"] == "high_portfolio":
+                from scripts.research_systems import BUDGETS, switch
+                for paradigm in BUDGETS:
+                    recipe = switch(arms["base"], "paradigm", paradigm)
+                    if recipe not in arms.values():
+                        arms[paradigm] = recipe
             if state["previous"]:
                 arms["monitor"] = state["previous"]["editor"]
             return dict(arms=arms, plan=plan, lessons=lessons, parent=digest(state), panel=digest(sample))
@@ -349,8 +368,10 @@ def run(bus, index, scenes, explore, reserve, started):
         def screen(a):
             controls[a] = editor.control_check(scenes[control])
             rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress)
-            summary = branches.summarize(n, a, rows[a])
-            if bounded:
+            summary = branches.summarize(watch["sequence"] if watch else n, a, rows[a])
+            if watch:
+                continuous.diagnostics(summary, rows[a])
+            if bounded or watch:
                 rd4.augment(summary, rows[a])
             summary.update(
                 freeze(folder / a / "dispatch.json", bus.dispatch_counts), paradigm=arms[a]["paradigm"]
@@ -387,7 +408,8 @@ def run(bus, index, scenes, explore, reserve, started):
             status["plateau"] = new["plateau"]
             status["shortlist"] = len(new["shortlist"])
         else:
-            new, action, reason, results = branches.advance(state, arms, rows, plan, history, confirm)
+            view = continuous.selection(rows) if watch else rows
+            new, action, reason, results = branches.advance(state, arms, view, plan, history, confirm)
         status.update(action="reflect", reason=reason)
         changes = {
             a: {
@@ -430,6 +452,8 @@ def run(bus, index, scenes, explore, reserve, started):
     n = 1
     initializer = rd4.initial if bounded else pilot.initial if cfg.get("pilot") else branches.initial
     state = initializer(cfg["writers"][0])
+    if watch:
+        state = watch["initial"]
     try:
         while cfg["rounds"] is None or n <= cfg["rounds"]:
             completed = local(root, f"round-{n:06d}/report.json")
