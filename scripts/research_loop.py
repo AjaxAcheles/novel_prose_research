@@ -470,7 +470,7 @@ def campaign(adapter, args, dev):
             # Preserve the remainder, and never reorder confirmation by targetability.
             explore.sort(key=lambda t: not editor.revision.request(**cases.project_inputs(scenes[t]))[0])
     elif args.offline_loop:
-        scenes, explore, reserve = sim.fixtures()
+        scenes, explore, reserve = sim.fixtures(positive_control=getattr(args, "rd_v2", False))
     else:
         scenes, explore, reserve = registry(adapter)
         by_id = {r["book_id"]: r for r in metadata["inventory"] if r["split"] == "benchmark_dev"}
@@ -544,7 +544,7 @@ def campaign(adapter, args, dev):
             raise ValueError("Missing ledger")
         if (root / PUBLIC).is_file() and read_json(root / PUBLIC).get("retry_after", 0) > time.time():
             raise ValueError("Research backoff is active")
-        fake = sim.Simulation(root) if args.offline_loop else None
+        fake = sim.Simulation(root, positive_control=cfg["version"] == v3.VERSION) if args.offline_loop else None
         bus = Transport(root, cfg, saved["started"] + cfg["wall"], fake)
         if fake:
             fake.bus = bus

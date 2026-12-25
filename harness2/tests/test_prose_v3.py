@@ -116,3 +116,19 @@ class Integration(TestCase):
         self.assertEqual(r["rewritten_text"], after)
         self.assertGreater(r["retained_edit"], 0)
         self.assertGreaterEqual(r["local_cpu_seconds"], 0.13)
+
+
+class RehearsalFixtures(TestCase):
+    def test_positive_control_is_opt_in_and_keeps_cached_comparisons_disjoint(self):
+        from scripts import research_rehearsal as sim
+        original, explored, reserve = sim.fixtures()
+        expanded, new, hold = sim.fixtures(positive_control=True)
+        self.assertEqual((explored, reserve), (new, hold))
+        for k in explored:
+            self.assertEqual(original[k], expanded[k])
+        for k in reserve:
+            self.assertNotEqual(original[k]["revision"],expanded[k]["revision"])
+            self.assertNotIn("highest oak",expanded[k]["ai_draft"])
+            self.assertNotIn("parcel moves",expanded[k]["ai_draft"])
+        self.assertIn("oak cabinet",expanded[hold[0]]["ai_draft"])
+        self.assertIn("loosens loosens",expanded[hold[1]]["ai_draft"])

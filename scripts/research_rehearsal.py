@@ -10,9 +10,9 @@ from scripts.research_cases import digest
 from scripts.research_ledger import Refused
 
 
-def examples():
+def examples(*, positive_control=False):
     examples = read_json(Path(__file__).with_name("matched_fixtures.json"))[:2]
-    return examples + [
+    items = examples + [
         dict(
             target="We notice that dust is gathering on the uppermost shelves of the wooden cabinet.",
             reply="On the cabinet's highest wooden shelves we notice a thin layer of gathering dust.",
@@ -25,10 +25,24 @@ def examples():
         ),
     ]
 
+    if positive_control:
+        # Synthetic only. The duplicate phrase gives the second pass a
+        # concrete repair, and oak is supplied rather than invented.
+        items[2] = dict(
+            items[2],
+            target="We notice a thin layer of dust gathering on the highest shelves of the oak cabinet, dust gathering in layers.",
+            reply="We notice a thin layer of dust gathering on the cabinet's highest wooden shelves.",
+        )
+        items[3] = dict(
+            items[3],
+            target="You realize the small parcel in your hand moves as the string loosens loosens.",
+        )
+    return items
 
-def fixtures():
+
+def fixtures(*, positive_control=False):
     rows = {}
-    for i, item in enumerate(examples()):
+    for i, item in enumerate(examples(positive_control=positive_control)):
         draft = item["target"] + " " + item["rest"]
         if i == 0:
             draft += " She made an attempt to stay still in order to hear the sound."
@@ -44,15 +58,19 @@ def fixtures():
             unavailable=False,
         )
     rows["dev/fixture-local"] = dict(
-        ai_draft="The house stood still.", control=True, unavailable=True, revision="fixture"
+        ai_draft="The house stood still.",
+        control=True,
+        unavailable=True,
+        revision="fixture",
     )
     return rows, list(rows)[:2], list(rows)[2:4]
 
 
 class Simulation:
-    def __init__(self, root):
+    def __init__(self, root, *, positive_control=False):
         self.root = root
-        self.items = examples()
+        self.positive_control = positive_control
+        self.items = examples(positive_control=positive_control)
 
     def __call__(self, stage, prompt, settings):
         n = self.bus.round
@@ -73,9 +91,13 @@ class Simulation:
             return json.dumps(
                 dict(
                     proposals=options,
-                    hypothesis="Revise twice to limit drift" if n == 2 else "Reduce risky target coverage",
+                    hypothesis="Revise twice to limit drift"
+                    if n == 2
+                    else "Reduce risky target coverage",
                     policy="def decide(view):\n    return view['choices'][-1]",
-                    decision=research_decision.DECISION_SOURCE.replace("'coverage'", "'quality'"),
+                    decision=research_decision.DECISION_SOURCE.replace(
+                        "'coverage'", "'quality'"
+                    ),
                 )
             )
         if stage == "compose":
@@ -112,12 +134,24 @@ class Simulation:
             parts = []
             for i, t in enumerate(data["targets"].values(), 1):
                 reply = next((x["reply"] for x in self.items if x["target"] == t), t)
+                if (
+                    self.positive_control
+                    and n == 1
+                    and self.bus.arm == "base"
+                    and "Jon" not in data["ai_draft"]
+                ):
+                    # Exercise a newly revealed failure on a previously skipped case.
+                    reply = t
                 if n >= 4 and self.bus.arm == "monitor":
-                    reply = reply.replace("Opening the window", "As she opens the window").replace(
-                        "loose curls", "thin curls"
-                    )
+                    reply = reply.replace(
+                        "Opening the window", "As she opens the window"
+                    ).replace("loose curls", "thin curls")
                 if n == 1 and self.bus.arm == "hybrid":
-                    reply = t if "Jon" in data["ai_draft"] else "A blue door banged twice in the night."
+                    reply = (
+                        t
+                        if "Jon" in data["ai_draft"]
+                        else "A blue door banged twice in the night."
+                    )
                 if prior and n in (2, 3):
                     reply = (
                         reply.replace("Opening the window", "As she opens the window")
@@ -130,8 +164,11 @@ class Simulation:
         if stage.startswith("fidelity-"):
             data = json.loads(prompt.splitlines()[-1])
             a, b = data["ai_draft"][:15], data["revision"][:15]
-            ok = (n in (2, 3) or n >= 4 and self.bus.arm in ("base", "monitor")) and any(
-                x in data["revision"] for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
+            ok = (
+                n in (2, 3) or n >= 4 and self.bus.arm in ("base", "monitor")
+            ) and any(
+                x in data["revision"]
+                for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
             )
             if n == 1 and (
                 self.bus.arm in ("classifier", "algorithmic")
@@ -164,9 +201,14 @@ class Simulation:
             )
         if stage.startswith("rating-"):
             passage = json.loads(prompt.splitlines()[-1])["passage"]
-            edited = any(x in passage for x in ("As she opens", "thin curls", "highest oak", "parcel moves"))
+            edited = any(
+                x in passage
+                for x in ("As she opens", "thin curls", "highest oak", "parcel moves")
+            )
             # Exercise a larger simulated cross-check on the separate confirmation path.
-            high = edited and self.bus.config.get("first") == "temperature"
+            high = edited and (
+                self.positive_control or self.bus.config.get("first") == "temperature"
+            )
             return json.dumps(
                 dict(
                     scores=dict.fromkeys(DIMENSIONS, 5 if high else 4)
