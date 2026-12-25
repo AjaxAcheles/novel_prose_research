@@ -156,6 +156,20 @@ def default(view):
 
 if __name__ == "__main__":
     isolate()
+    if sys.argv[1:] == ["--rd-v2"]:
+        # An isolated fixed generator. No fit rows, examples or mutable files.
+        sys.path.insert(0, "/")
+        import polish
+        model = json.loads(Path("/model.json").read_text())
+        view = json.loads(sys.stdin.buffer.read(300001))
+        if view.get("action") == "stress":
+            result = {i: options for i, text in enumerate(view["texts"])
+                      if (options := polish.propose(text, model))["items"]}
+        else:
+            result = polish.apply(view, model)
+        print(json.dumps(result, allow_nan=False))
+        sys.exit(0)
+
     import numpy as np
 
     random.seed(173)

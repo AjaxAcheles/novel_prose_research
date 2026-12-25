@@ -81,7 +81,7 @@ class Shadow:
         # The checkpoint is verified on load. Keep credentials and the candidate
         # working directory out of this process, including inherited Python paths.
         env = dict(HOME=str(Path.home()), PATH="/usr/bin:/bin", PYTHONPATH=f"{ROOT}:{ROOT}/harness2",
-                   PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", CUDA_VISIBLE_DEVICES="",
+                   HARNESS2_NO_DOTENV="1", PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", CUDA_VISIBLE_DEVICES="",
                    HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false")
         self.process = subprocess.Popen([self.python, "-u", "-m", "scripts.wqrm_shadow"],
             cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

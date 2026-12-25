@@ -61,10 +61,18 @@ def load_dotenv(path: Path = ROOT / ".env", *, prefix: str = "") -> None:
         os.environ.setdefault(key, value)
 
 
-load_dotenv()
+# Sealed research must only receive explicitly exported host settings. This
+# decision precedes argparse and any other imports that consume credentials.
+_READ_DOTENV = (os.environ.get("HARNESS2_NO_DOTENV") != "1"
+                and "--rewrite-research" not in sys.argv
+                and Path(sys.argv[0]).name not in {"research_bias_audit.py", "research_screen.py",
+                                                   "research_fit.py", "wqrm_shadow.py"})
+if _READ_DOTENV:
+    load_dotenv()
 
 NOVEL_PROSE_WORKSPACE = Path(os.environ.get("NOVEL_PROSE_WORKSPACE") or ROOT.parent).expanduser().resolve()
-load_dotenv(NOVEL_PROSE_WORKSPACE / ".env", prefix="NOVEL_PROSE_")
+if _READ_DOTENV:
+    load_dotenv(NOVEL_PROSE_WORKSPACE / ".env", prefix="NOVEL_PROSE_")
 
 
 def env(name: str, default=None):
