@@ -40,6 +40,9 @@ def propose(bus, index, state, lessons):
         retired_untested=state.get("retired_untested", [])[-12:],
         instructions=INSTRUCTIONS,
     )
+    if bus.config.get("pilot"):
+        from scripts.research_pilot_local import propose as local_propose
+        return local_propose(bus,index,state,lessons)
     if bus.config.get("study")=="rd-v3":
         from scripts import research_rd3, research_fact
         return research_rd3.screen(base,bus.config),dict(lever="paradigm",

@@ -67,13 +67,17 @@ def sheet(inputs):
     return data
 
 
-def targets(draft):
+def targets(draft, *, broad=False):
     if features(draft)["slop"] < 20:
         return {}
     ranked = []
     for a, b in prose.narration(draft):
         hints = markers(draft[a:b])
-        if hints:
+        if broad:
+            from scripts.research_frames import candidates
+            if not candidates(draft[a:b]):
+                continue
+        if hints or broad:
             ranked.append((-len(hints), a, b))
     chosen = sorted(sorted(ranked)[:6], key=lambda r: r[1])
     return {f"S{i}": (a, b) for i, (_, a, b) in enumerate(chosen, 1)}
@@ -213,7 +217,7 @@ def recover(old, new):
 def execute(bus, task, inputs, recipe):
     start = time.monotonic()
     draft = inputs["ai_draft"]
-    units = targets(draft)
+    units = targets(draft,broad=recipe.get("selection")=="broad")
     frames = getattr(bus, "config", {}).get("design") == "frames"
     if frames:
         from scripts import research_frames

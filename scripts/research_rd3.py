@@ -35,6 +35,9 @@ def panel(scenes, eligible):
 
 
 def bind(cfg, cycle):
+    if cycle=="pilot":
+        from scripts.research_pilot_local import bind as bind_pilot
+        return bind_pilot(cfg,ROOT)
     if (
         cfg["campaign"] != f"rd3-cycle-{cycle:02d}"
         or cfg["rounds"] != 1

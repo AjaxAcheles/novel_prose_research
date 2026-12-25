@@ -15,6 +15,7 @@ from scripts import research_signals as quality
 from scripts import research_editor as editor
 from scripts import research_v3 as v3
 from scripts import research_rd3 as rd3
+from scripts import research_pilot_local as pilot
 from scripts import research_rehearsal as sim
 from scripts import story_contract as story
 from scripts import writer_providers as providers
@@ -293,6 +294,9 @@ def run(bus, index, scenes, explore, reserve, started):
             family = state["active"]["editor"].get("paradigm", "hybrid")
             if cfg.get("study"): family="fact_locked"
             recent = memory.retrieve(store, family)
+            if cfg.get("pilot") and n>1:
+                last=memory._read_records(store)[-1:]
+                recent=memory.retrieve(store,family,records=last)+recent
             carried = evidence.retrieve(shared, index, family)
             return index.check(list({l["hash"]: l for l in recent + carried}.values()))
 
@@ -337,6 +341,12 @@ def run(bus, index, scenes, explore, reserve, started):
                 for k, v in arms[a].items()
                 if arms["base"][k] != v
             }
+            if cfg.get("pilot"):
+                if a=="challenger":
+                    summary["proposed_change"]=plan["choice"]
+                if sum(h["degeneration"] for h in history)+summary["degeneration"]>=2:
+                    local(root,"STOP").touch(exist_ok=True)
+                    raise Pause("degeneration")
             history.append(summary)
 
         for a in arms:
@@ -394,7 +404,7 @@ def run(bus, index, scenes, explore, reserve, started):
         return new
 
     n = 1
-    state = branches.initial(cfg["writers"][0])
+    state = (pilot.initial if cfg.get("pilot") else branches.initial)(cfg["writers"][0])
     try:
         while cfg["rounds"] is None or n <= cfg["rounds"]:
             completed = local(root, f"round-{n:06d}/report.json")
@@ -423,7 +433,15 @@ def run(bus, index, scenes, explore, reserve, started):
                     and not (completed.parent / "panel.json").exists()
                 ):
                     raise Pause("budget")
+                if cfg.get("pilot") and n>1:
+                    pilot.boundary(root,n-1)
                 state = step(n, state)
+                if cfg.get("pilot"):
+                    pilot.boundary(root,n)
+                    if n<cfg["rounds"]:
+                        status["checkpoint"]=n
+                        publish()
+                        return 0
                 if (cfg["rounds"] is None or n < cfg["rounds"]) and not bus.simulator:
                     until = time.time() + cfg["interval"]
                     while time.time() < until:
@@ -510,6 +528,10 @@ def campaign(adapter, args, dev):
     if cycle:
         if not tag or not args.rd_v2 or reserve:raise ValueError("Local exploration only")
         explore=rd3.panel(scenes,explore)
+        if cycle=="pilot":
+            explore=pilot.ordered(explore,scenes)
+            if args.rounds*args.screen_size>len(explore):
+                raise ValueError("Pilot needs disjoint exploration panels")
     if len(explore) < cfg["size"]:
         raise ValueError("Insufficient exploration panel")
     cfg.update(explore=digest(explore), reserve=digest(reserve))
@@ -529,11 +551,13 @@ def campaign(adapter, args, dev):
     if args.dry_run:
         receipt=dict(config=cfg,available=len(explore),registered=registered,remaining=len(reserve))
         if cfg["version"]==v3.VERSION:
-            portfolio=(rd3.screen(branches.initial(cfg["writers"][0])["active"]["editor"],cfg)
+            portfolio=({"base":pilot.initial(cfg["writers"][0])["active"]["editor"]} if cfg.get("pilot")
+                       else rd3.screen(branches.initial(cfg["writers"][0])["active"]["editor"],cfg)
                        if cycle else v3.portfolio(cfg))
             receipt["branches"]={k:dict(calls=r["calls"],temperature=r["temperature"],writer=r["writer"])
                                  for k,r in portfolio.items()}
-            if cycle:receipt["tasks"]=explore[:cfg["size"]]
+            if cycle:receipt["tasks"]=explore[:cfg["size"]*cfg["rounds"]]
+            if cfg.get("pilot"):receipt["options"]=pilot.options(portfolio["base"])
             receipt["output"]=str(root.relative_to(adapter.root))
         print(json.dumps(receipt))
         return 0

@@ -223,3 +223,75 @@ class Frames(unittest.TestCase):
     def test_constraints_separate(self):
         h = branches.summarize(1, "arm", {"x": stub("constraints")})
         self.assertEqual((h["errors"], h["constraints"]), (0, 1))
+
+
+class Pilot(unittest.TestCase):
+    def test_no_gate_or_tampering(self):
+        from scripts import research_pilot_local as p
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as td:
+            with self.assertRaises(FileNotFoundError):
+                p.check_gate(Path(td))
+            (Path(td) / "GATE.json").write_text("{}")
+            with self.assertRaises(ValueError):
+                p.check_gate(Path(td))
+
+    def test_real_gate_and_disjointness(self):
+        from scripts import research_pilot_local as p, research_rd3 as r, research_data as data
+
+        if not (r.ROOT / "GATE.json").exists():
+            self.skipTest("Requires reviewed study")
+        p.check_gate(r.ROOT)
+        scenes, keys, _ = data.panel("lamp", explore_only=True)
+        exploration = r.panel(scenes, keys)
+        ordered = p.ordered(exploration, scenes)
+        self.assertEqual(len(ordered), len(set(ordered)))
+        self.assertTrue(set(ordered).isdisjoint(exploration[:2]))
+
+    def test_pilot_safety(self):
+        from scripts import research_pilot_local as p
+        from scripts.research_transport import Pause
+
+        bus = SimpleNamespace(dispatch_counts=lambda: dict(delivery_pending=1))
+        with patch.object(p, "headroom", return_value=5), self.assertRaisesRegex(Pause, "memory"):
+            p.check(bus)
+        with patch.object(p, "headroom", return_value=8), self.assertRaisesRegex(Pause, "delivery"):
+            p.check(bus)
+
+    def test_stop_after_two_empty(self):
+        from scripts import research_pilot_local as p
+        from scripts.prose_common import write_json
+        from scripts.research_transport import Pause
+        from scripts.research_cases import digest
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as td:
+            folder = Path(td)
+            state = dict(history=[dict(literary=0, echo_targets=0, writer_accepted_targets=0)])
+            for n in [1, 2]:
+                write_json(
+                    folder / f"round-{n:06d}" / "report.json", state | dict(receipt=digest(state))
+                )
+            p.boundary(folder, 1)
+            with self.assertRaisesRegex(Pause, "zero_faithful_yield"):
+                p.boundary(folder, 2)
+            self.assertTrue((folder / "STOP").exists())
+
+    def test_proposer_cites_retrieved_evidence(self):
+        from scripts import research_pilot_local as p
+        import json
+
+        def select(stage, prompt):
+            return json.dumps(
+                dict(choice="scope", lesson=0, hypothesis="Compare coverage on a wider span panel.")
+            )
+
+        bus = SimpleNamespace(config=dict(writers=["ollama/qwen3.5:9b"]), research=select)
+        state = p.initial(bus.config["writers"][0])
+        arms, plan = p.propose(bus, SimpleNamespace(check=lambda x: x), state, [dict(hash="key")])
+        self.assertEqual(plan["cited"], "key")
+        self.assertEqual(arms["challenger"]["selection"], "broad")
+        self.assertEqual(arms["base"]["selection"], "baseline")

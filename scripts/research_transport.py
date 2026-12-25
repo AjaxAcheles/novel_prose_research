@@ -88,6 +88,9 @@ class Transport:
 
     def request(self, resource, stage, model, settings, payload, index=0):
         self.check()
+        if self.config.get("pilot"):
+            from scripts.research_pilot_local import check
+            check(self)
         arm = self.arm
         task = digest([self.round, arm, stage])
         slot = digest([task, index, resource])
