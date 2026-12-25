@@ -85,7 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("--free-writer", action="append")
     g.add_argument("--local-ollama-model", help="Installed loopback-only model tag for one rd-v2 screen")
     g.add_argument("--local-daily-writer-calls", type=int)
-    g.add_argument("--fact-locked-cycle", type=int, choices=(1,), help="rd-v3 supervised local design")
+    g.add_argument("--fact-locked-cycle", type=int, choices=(1,2), help="rd-v3 supervised local design")
     g.add_argument("--first-lever", choices=("temperature", "auto", "portfolio"))
     g.add_argument("--edit-source", choices=("lamp","helpsteer3","iterater-doc","iterater-sent"))
     g.add_argument("--offline-loop", action="store_true")

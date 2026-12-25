@@ -177,8 +177,49 @@ class FactLocks(unittest.TestCase):
         self.assertEqual([arms[k]["calls"] for k in ("challenger", "repair")], [1, 2])
 
     def test_study_uses_fixed_design_with_existing_propose(self):
-        cfg=dict(study="rd-v3",design="sentence",cycle=1,writers=["ollama/qwen3.5:9b"])
-        bus=SimpleNamespace(config=cfg,round=1)
-        arms,plan=branches.propose(bus,None,branches.initial(cfg['writers'][0]),[])
-        self.assertEqual(len(arms),5)
-        self.assertIn("fact sheet",plan["hypothesis"])
+        cfg = dict(study="rd-v3", design="sentence", cycle=1, writers=["ollama/qwen3.5:9b"])
+        bus = SimpleNamespace(config=cfg, round=1)
+        arms, plan = branches.propose(bus, None, branches.initial(cfg["writers"][0]), [])
+        self.assertEqual(len(arms), 5)
+        self.assertIn("fact sheet", plan["hypothesis"])
+
+
+class Frames(unittest.TestCase):
+    def test_safe_boundaries(self):
+        from scripts import research_frames as fr
+
+        a = "When Ana reaches the kitchen, the old clock chimes."
+        self.assertEqual(fr.candidates(a), ["The old clock chimes when Ana reaches the kitchen."])
+        self.assertEqual(fr.candidates("If she arrived, nobody would know."), [])
+        self.assertEqual(
+            fr.candidates("She waited patiently, her fingers trembling in the cold."), []
+        )
+        self.assertEqual(
+            fr.candidates("She waits patiently, her fingers trembling in the cold."),
+            ["She waits patiently. Her fingers tremble in the cold."],
+        )
+
+    def test_decoder_boundary(self):
+        from scripts.research_fact import decode
+
+        obj = '{"ai_draft":{"S1":"v1"}}'
+        self.assertFalse(decode(obj, {"S1": 1}))
+        self.assertEqual(decode(obj, {"S1": 1}, allow_wrapper=True), {"S1": "v1"})
+        self.assertFalse(decode(obj, {"S1": 1, "S2": 1}, allow_wrapper=True))
+        self.assertFalse(decode('{"ai_draft":{"S1":"v1"},"bad":1}', {"S1": 1}, allow_wrapper=True))
+
+    def test_no_free_text_or_role_swap(self):
+        from scripts import research_fact as f
+
+        txt = "When Ana reaches the kitchen, the old clock chimes."
+        bus = SimpleNamespace(
+            config=dict(design="frames"), write=lambda *a: '{"S1":"Ben took the watch."}'
+        )
+        with patch.object(f, "targets", return_value={"S1": (0, len(txt))}):
+            result = f.execute(bus, "x", {"ai_draft": txt}, {"calls": 1})
+            self.assertEqual(result["rewritten_text"], txt)
+            self.assertEqual(result["diagnostics"]["validator_vetoes"], {"invalid_choice": 1})
+
+    def test_constraints_separate(self):
+        h = branches.summarize(1, "arm", {"x": stub("constraints")})
+        self.assertEqual((h["errors"], h["constraints"]), (0, 1))

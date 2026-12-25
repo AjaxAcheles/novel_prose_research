@@ -158,13 +158,14 @@ def remember(store, index, record, report):
     lessons = [l for l in record["lessons"] if l["confidence"] != "low" and l["verdict"] != "confounded"]
     for item in refs:
         h = item["observation"]
-        if h["fidelity"] or h["uncertain"] or h["skips"] or h["errors"]:
+        if h["fidelity"] or h["uncertain"] or h["skips"] or h["errors"] or h.get("constraints"):
             veto = h.get("rejected_targets",sum(h["validator_vetoes"].values()))
             axes = sorted(h["fidelity_failures"]["introduced"])
             lesson = (
                 f"{h['assigned']} assignments, {h['echo_targets']} echoes, {veto} vetoes, "
                 f"{h['malformed_or_truncated_replies']} malformed, {h['skips']} skipped, "
                 f"{h['fidelity']} rejected, {h['uncertain']} uncertain. "
+                + (f"{h['constraints']} constraint failures. " if h.get("constraints") else "") +
                 f"Inspect {', '.join(axes) or 'attrition'} before repeating this direction."
             )
             lessons.append(

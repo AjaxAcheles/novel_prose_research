@@ -40,10 +40,15 @@ def bind(cfg, cycle):
         or cfg["rounds"] != 1
         or cfg["caps"] != {"writer": 10, "judge": 26, "research": 2}
         or cfg["writers"] != ["ollama/qwen3.5:9b"]
-        or cycle != 1
+        or cycle not in (1, 2)
     ):
         raise ValueError("Unknown design or budget")
-    cfg.update(study="rd-v3", cycle=cycle, design="sentence", panel_pin=PANEL_PIN)
+    cfg.update(
+        study="rd-v3",
+        cycle=cycle,
+        design={1: "sentence", 2: "frames"}[cycle],
+        panel_pin=PANEL_PIN,
+    )
     cfg["identity"] = digest([cfg["identity"], PANEL_PIN, cfg["design"], cycle])
 
 

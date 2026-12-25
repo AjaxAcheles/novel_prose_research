@@ -16,7 +16,8 @@ from scripts.research_systems import degeneration
 
 PREFIX = VERSION + "\nLocked revision v1. "
 DESIGNS = {
-    "sentence": "Recast marker-heavy sentences with a source-indexed fact sheet and recover intact sibling clauses."
+    "frames": "Choose among locked clause arrangements. Preserve places, manner and semantic units instead of redrafting them.",
+    "sentence": "Recast marker-heavy sentences with a source-indexed fact sheet and recover intact sibling clauses.",
 }
 # Closed categories preserve explicit qualifiers, without inventing an outline.
 CATEGORIES = {
@@ -119,13 +120,20 @@ def schema(prompt):
         raise ValueError("Invalid fact targets")
     return dict(
         type="object",
-        properties={k: dict(type="string") for k in keys},
+        properties={
+            k: (
+                dict(type="string", enum=list(keys[k]))
+                if "keep" in keys[k] and isinstance(keys[k]["keep"], str)
+                else dict(type="string")
+            )
+            for k in keys
+        },
         required=list(keys),
         additionalProperties=False,
     )
 
 
-def decode(answer, units):
+def decode(answer, units, *, allow_wrapper=False):
     def unique(items):
         if len(dict(items)) != len(items):
             raise ValueError("Duplicate span")
@@ -133,6 +141,14 @@ def decode(answer, units):
 
     try:
         obj = json.loads(answer, object_pairs_hook=unique)
+        if (
+            allow_wrapper
+            and isinstance(obj, dict)
+            and set(obj) == {"ai_draft"}
+            and isinstance(obj["ai_draft"], dict)
+            and set(obj["ai_draft"]) == set(units)
+        ):
+            obj = obj["ai_draft"]
         if isinstance(obj, dict) and set(obj) <= set(units):
             return {
                 k: v.strip() for k, v in obj.items() if isinstance(v, str) and v.strip()
@@ -198,6 +214,12 @@ def execute(bus, task, inputs, recipe):
     start = time.monotonic()
     draft = inputs["ai_draft"]
     units = targets(draft)
+    frames = getattr(bus, "config", {}).get("design") == "frames"
+    if frames:
+        from scripts import research_frames
+
+        options = research_frames.choices(inputs, units)
+        units = {k: v for k, v in units.items() if k in options}
     attempts = []
     prior = None
     history = []
@@ -207,11 +229,21 @@ def execute(bus, task, inputs, recipe):
     elapsed = 0.0
     echoes = copies = 0
     for n in range(recipe["calls"] if units else 0):
-        prompt, count = request(inputs, units, prior)
+        prompt, count = (
+            research_frames.request(inputs, options, prior)
+            if frames
+            else request(inputs, units, prior)
+        )
         elapsed += time.monotonic() - start
         answer = bus.write(task, recipe, prompt, count, n)
         start = time.monotonic()
-        decoded = decode(answer, units)
+        decoded = decode(answer, units, allow_wrapper=frames)
+        if frames:
+            decoded = {
+                k: options[k][choice]
+                for k, choice in decoded.items()
+                if choice in options[k]
+            }
         loops = any(degeneration(x) for x in decoded.values()) or (
             not decoded and degeneration(answer)
         )
@@ -238,7 +270,10 @@ def execute(bus, task, inputs, recipe):
             new = decoded.get(key, "")
             if new:
                 raw[key] = new
-            t, reasons = recover(old, new)
+            if frames:
+                t, reasons = (new, []) if new else (old, ["invalid_choice"])
+            else:
+                t, reasons = recover(old, new)
             copied = revision_copy(draft, a, b, t) if t != old else None
             if new == old:
                 echoes += 1
@@ -246,7 +281,9 @@ def execute(bus, task, inputs, recipe):
                 copies += int(copied == "cross_span_copy")
                 reasons.append(copied)
                 t = old
-            if t != old and key not in kept:
+            if frames and new and n and new == old:
+                kept.pop(key, None)
+            if t != old and (frames or key not in kept):
                 kept[key] = t
             history.append(
                 dict(target=key, call=n + 1, reasons=reasons, retained=key in kept)
