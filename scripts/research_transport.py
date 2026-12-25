@@ -39,7 +39,7 @@ class Transport:
         self.stopping = False
         self.ollama = contract.get("ollama")
         self.daily_folder = local(self.authority, "_daily_local" if self.ollama else "_daily")
-        if contract.get("study")=="rd-v3" and (simulator or not self.ollama):
+        if contract.get("study") in ("rd-v3", "rd-v4") and (simulator or not self.ollama):
             raise ValueError("Only local loopback allowed")
         self.credential = None if simulator or self.ollama else os.environ.pop("NVIDIA_API_KEY", None)
 
@@ -69,10 +69,14 @@ class Transport:
             raise Pause("wall")
         return seconds
 
+    def reserve_study(self, key, resource):
+        from scripts import research_rd3, research_rd4
+        limits = research_rd4.LIMITS if self.config["study"] == "rd-v4" else research_rd3.LIMITS
+        research_rd3.reserve(self.daily_folder, self.config["campaign"], key, resource, limits=limits)
+
     def reserve_day(self, key):
-        if self.config.get("study")=="rd-v3":
-            from scripts.research_rd3 import reserve
-            return reserve(self.daily_folder,self.config["campaign"],key,"writer")
+        if self.config.get("study") in ("rd-v3", "rd-v4"):
+            return self.reserve_study(key, "writer")
         today = datetime.now(timezone.utc).date().isoformat()
         folder = self.root if self.simulator else self.daily_folder
         with transaction(folder, today, {"ids": [], "limit": self.config["daily"]}) as state:
@@ -91,6 +95,12 @@ class Transport:
         if self.config.get("pilot"):
             from scripts.research_pilot_local import check
             check(self)
+        if self.config.get("study") == "rd-v4":
+            from scripts.research_rd4 import LIMITS
+            usage = self.usage()
+            if usage.get("writer", 0) >= LIMITS["writer"] or (
+                    usage.get("research", 0) + usage.get("judge", 0) >= LIMITS["codex"]):
+                raise Pause("budget")
         arm = self.arm
         task = digest([self.round, arm, stage])
         slot = digest([task, index, resource])
@@ -167,9 +177,8 @@ class Transport:
                     raise Pending("Unreconciled CLI audit")
                 audit.rename(audit.with_suffix(f".refused-{self.usage().get(resource, 0)}.json"))
             self.check()
-            if self.config.get("study")=="rd-v3":
-                from scripts.research_rd3 import reserve
-                reserve(self.daily_folder,self.config["campaign"],digest([self.config["campaign"],slot]),resource)
+            if self.config.get("study") in ("rd-v3", "rd-v4"):
+                self.reserve_study(digest([self.config["campaign"],slot]), resource)
             dispatch()
             if self.simulator:
                 return self.simulator(stage, payload, settings)

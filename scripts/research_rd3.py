@@ -55,18 +55,20 @@ def bind(cfg, cycle):
     cfg["identity"] = digest([cfg["identity"], PANEL_PIN, cfg["design"], cycle])
 
 
-def reserve(folder, campaign, key, resource):
+def reserve(folder, campaign, key, resource, *, limits=None):
     """Lock a session-wide ledger with dated entries. Count before any inference."""
     from scripts.research_transport import Pause
 
+    if limits is None:
+        limits = LIMITS
     kind = "writer" if resource == "writer" else "codex"
-    with transaction(folder, "session", dict(limits=LIMITS, attempts={})) as state:
-        if state["limits"] != LIMITS:
+    with transaction(folder, "session", dict(limits=limits, attempts={})) as state:
+        if state["limits"] != limits:
             raise ValueError("Changed session caps")
         attempts = state["attempts"]
         if key in attempts:
             raise Pause("delivery")
-        if sum(a["kind"] == kind for a in attempts.values()) >= LIMITS[kind]:
+        if sum(a["kind"] == kind for a in attempts.values()) >= limits[kind]:
             raise Pause("budget")
         attempts[key] = dict(
             campaign=campaign,

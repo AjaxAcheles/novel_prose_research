@@ -15,6 +15,7 @@ from scripts import research_signals as quality
 from scripts import research_editor as editor
 from scripts import research_v3 as v3
 from scripts import research_rd3 as rd3
+from scripts import research_rd4 as rd4
 from scripts import research_pilot_local as pilot
 from scripts import research_rehearsal as sim
 from scripts import story_contract as story
@@ -191,12 +192,15 @@ def run(bus, index, scenes, explore, reserve, started):
     root = bus.root
     store = local(root, "memory")
     cfg = bus.config
+    bounded = cfg.get("study") == rd4.STUDY
     shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
     evidence.seed(shared, index)
     if cfg["version"] == v3.VERSION:
         v3.import_lessons(shared, index)
         if cfg.get("study"):
             rd3.import_verified(shared,index)
+        if bounded:
+            rd4.import_lessons(shared, index)
     global_store = root if bus.simulator else bus.daily_folder
     status = dict(
         version=cfg["version"],
@@ -282,6 +286,9 @@ def run(bus, index, scenes, explore, reserve, started):
         confirm = sample["confirmation"]
         status["confirming"] = confirm
         tasks = sample["tasks"]
+        expected = explore[(n-1)*cfg["size"]:n*cfg["size"]]
+        if bounded and (tasks != expected or confirm or reserve):
+            raise ValueError("Unapproved exploration pair")
         eligible = reserve if confirm else explore
         if confirm:
             claims = read_json(local(global_store, "exposure.json"))
@@ -312,6 +319,10 @@ def run(bus, index, scenes, explore, reserve, started):
                     branch=state["pending"],
                     hypothesis="Independent matched replication",
                 )
+            elif bounded:
+                counts = rd4.opportunity(scenes, tasks)
+                arms, plan = rd4.propose(bus, index, state, lessons, counts)
+                plan["targetable_inputs"] = counts
             elif cfg.get("pilot"):
                 counts=pilot.opportunities(scenes,tasks)
                 arms,plan=branches.propose(bus,index,state,lessons,opportunity=counts)
@@ -325,6 +336,8 @@ def run(bus, index, scenes, explore, reserve, started):
         snapshot = freeze(folder / "snapshot.json", design)
         if snapshot["parent"] != digest(state) or snapshot["panel"] != digest(sample):
             raise ValueError("Changed matched settings")
+        if bounded:
+            rd4.validate_snapshot(snapshot, tasks, expected, scenes)
         arms, plan = snapshot["arms"], snapshot["plan"]
         status.update(action="screen", lever=plan["lever"])
         status["temperature"] = [arms[a]["temperature"] for a in ("base", "challenger")]
@@ -337,6 +350,8 @@ def run(bus, index, scenes, explore, reserve, started):
             controls[a] = editor.control_check(scenes[control])
             rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress)
             summary = branches.summarize(n, a, rows[a])
+            if bounded:
+                rd4.augment(summary, rows[a])
             summary.update(
                 freeze(folder / a / "dispatch.json", bus.dispatch_counts), paradigm=arms[a]["paradigm"]
             )
@@ -367,7 +382,12 @@ def run(bus, index, scenes, explore, reserve, started):
             ):
                 arms["composed"] = merged
                 screen("composed")
-        new, action, reason, results = branches.advance(state, arms, rows, plan, history, confirm)
+        if bounded:
+            new, action, reason, results = rd4.advance(state, arms, rows, plan, history)
+            status["plateau"] = new["plateau"]
+            status["shortlist"] = len(new["shortlist"])
+        else:
+            new, action, reason, results = branches.advance(state, arms, rows, plan, history, confirm)
         status.update(action="reflect", reason=reason)
         changes = {
             a: {
@@ -408,7 +428,8 @@ def run(bus, index, scenes, explore, reserve, started):
         return new
 
     n = 1
-    state = (pilot.initial if cfg.get("pilot") else branches.initial)(cfg["writers"][0])
+    initializer = rd4.initial if bounded else pilot.initial if cfg.get("pilot") else branches.initial
+    state = initializer(cfg["writers"][0])
     try:
         while cfg["rounds"] is None or n <= cfg["rounds"]:
             completed = local(root, f"round-{n:06d}/report.json")
@@ -437,11 +458,19 @@ def run(bus, index, scenes, explore, reserve, started):
                     and not (completed.parent / "panel.json").exists()
                 ):
                     raise Pause("budget")
-                if cfg.get("pilot") and n>1:
+                if bounded:
+                    bus.check()
+                    rd4.preflight(bus, n)
+                    if n > 1:
+                        rd4.boundary(root, n-1, state)
+                elif cfg.get("pilot") and n>1:
                     pilot.boundary(root,n-1)
                 state = step(n, state)
                 if cfg.get("pilot"):
-                    pilot.boundary(root,n)
+                    if bounded:
+                        rd4.boundary(root, n, state)
+                    else:
+                        pilot.boundary(root,n)
                     if n<cfg["rounds"]:
                         status["checkpoint"]=n
                         publish()
@@ -531,7 +560,11 @@ def campaign(adapter, args, dev):
     cycle=getattr(args,"fact_locked_cycle",None)
     if cycle:
         if not tag or not args.rd_v2 or reserve:raise ValueError("Local exploration only")
-        explore=rd3.panel(scenes,explore)
+        if cycle == "bounded":
+            explore, cfg["session_started"] = rd4.verify(args.bounded_pilot, scenes, explore)
+            cfg["study_lock"] = args.bounded_pilot
+        else:
+            explore=rd3.panel(scenes,explore)
         if cycle=="pilot":
             explore=pilot.ordered(explore,scenes)
             if args.rounds*args.screen_size>len(explore):
@@ -544,7 +577,8 @@ def campaign(adapter, args, dev):
         v3.bind(cfg, registered, tag=tag, cycle=cycle)
         if root.exists():
             raise ValueError("Campaign ID used in historical namespace")
-        root = (local(rd3.ROOT, "campaigns/"+args.campaign_id) if cycle else
+        study_root = rd4.ROOT if cycle == "bounded" else rd3.ROOT
+        root = (local(study_root, "campaigns/"+args.campaign_id) if cycle else
                 v3.root_for(args.campaign_id,cfg["offline"]))
     if args.resume != root.exists():
         raise ValueError("Use --resume only for an existing campaign")
@@ -555,13 +589,16 @@ def campaign(adapter, args, dev):
     if args.dry_run:
         receipt=dict(config=cfg,available=len(explore),registered=registered,remaining=len(reserve))
         if cfg["version"]==v3.VERSION:
-            portfolio=({"base":pilot.initial(cfg["writers"][0])["active"]["editor"]} if cfg.get("pilot")
+            portfolio=({"base":rd4.initial(cfg["writers"][0])["active"]["editor"]} if cycle == "bounded"
+                       else {"base":pilot.initial(cfg["writers"][0])["active"]["editor"]} if cfg.get("pilot")
                        else rd3.screen(branches.initial(cfg["writers"][0])["active"]["editor"],cfg)
                        if cycle else v3.portfolio(cfg))
             receipt["branches"]={k:dict(calls=r["calls"],temperature=r["temperature"],writer=r["writer"])
                                  for k,r in portfolio.items()}
             if cycle:receipt["tasks"]=explore[:cfg["size"]*cfg["rounds"]]
-            if cfg.get("pilot"):receipt["options"]=pilot.options(portfolio["base"])
+            if cycle == "bounded":
+                receipt.update(options=rd4.bounded.METHODS, session_caps=rd4.LIMITS)
+            elif cfg.get("pilot"):receipt["options"]=pilot.options(portfolio["base"])
             receipt["output"]=str(root.relative_to(adapter.root))
         print(json.dumps(receipt))
         return 0
@@ -582,9 +619,11 @@ def campaign(adapter, args, dev):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with transaction(root, "loop", {}) as saved:
             if not saved and not args.resume:
-                saved.update(contract=cfg, started=time.time())
+                saved.update(contract=cfg, started=cfg.get("session_started", time.time()))
             if saved.get("contract") != cfg:
                 raise ValueError("Changed loop contract")
+            if cycle == "bounded" and saved["started"] != cfg["session_started"]:
+                raise ValueError("Session clock drift")
         if (
             args.resume
             and not (root / "attempts" / "reservations.json").exists()

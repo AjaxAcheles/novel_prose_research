@@ -86,6 +86,7 @@ def _build_parser() -> argparse.ArgumentParser:
     g.add_argument("--local-ollama-model", help="Installed loopback-only model tag for one rd-v2 screen")
     g.add_argument("--local-daily-writer-calls", type=int)
     g.add_argument("--fact-locked-pilot", action="store_true", help="Local gated pilot, one checkpoint per invocation")
+    g.add_argument("--bounded-pilot", metavar="LOCK_SHA256", help="Run one checkpoint of frozen local rd-v4 exploration")
     g.add_argument("--fact-locked-cycle", type=int, choices=(1,2), help="rd-v3 supervised local design")
     g.add_argument("--first-lever", choices=("temperature", "auto", "portfolio"))
     g.add_argument("--edit-source", choices=("lamp","helpsteer3","iterater-doc","iterater-sent"))
@@ -158,15 +159,21 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(args: argparse.Namespace) -> int:
+    if args.bounded_pilot is not None:
+        if (not args.bounded_pilot or args.fact_locked_cycle or args.fact_locked_pilot or
+                args.rounds != 4 or args.local_ollama_model != "qwen3.5:9b" or
+                args.campaign_id != "rd4-bounded-01"):
+            raise ValueError("Require a separate pinned local rd-v4 campaign")
+        args.fact_locked_cycle = "bounded"
     if args.fact_locked_pilot:
         if args.fact_locked_cycle or args.rounds not in (3,4,5):
             raise ValueError("Require 3–5 pilot rounds and no design cycle")
         args.fact_locked_cycle="pilot"
     if args.fact_locked_cycle:
         if (not args.rd_v2 or not args.continuous or not args.rewrite_research or args.bench!="novel_prose"
-                or args.free_writer or not args.local_ollama_model or args.local_daily_writer_calls!=60
+                or args.free_writer or not args.local_ollama_model or args.local_daily_writer_calls!=(32 if args.bounded_pilot else 60)
                 or args.daily_writer_calls is not None or args.offline_loop or args.edit_source!="lamp"
-                or (not args.fact_locked_pilot and args.rounds!=1) or args.first_lever!="portfolio" or args.screen_size!=2):
+                or (not (args.fact_locked_pilot or args.bounded_pilot) and args.rounds!=1) or args.first_lever!="portfolio" or args.screen_size!=2):
             raise ValueError("Require explicit local rd-v3 study and session caps")
     elif args.local_ollama_model is not None or args.local_daily_writer_calls is not None:
         if (not args.local_ollama_model or args.local_daily_writer_calls != 10 or

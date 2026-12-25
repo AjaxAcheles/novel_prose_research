@@ -38,6 +38,8 @@ INSTRUCTIONS = decision.INSTRUCTIONS | {
 
 def check_recipe(recipe, writers):
     budgets=systems.BUDGETS | {"fact_locked": (1,2)}
+    if writers == ["ollama/qwen3.5:9b"]:
+        budgets.update(predicate=(1,), image=(1,), compress=(1,), proof=(2,))
     if (
         not isinstance(recipe, dict)
         or recipe.keys() not in (BASE.keys(), (BASE | systems.SUPPLEMENT).keys())
@@ -140,9 +142,14 @@ def request(inputs, targets, instruction, prior=None):
 
 def execute(bus, task, inputs, recipe):
     check_recipe(recipe, bus.config["writers"])
+    if recipe.get("paradigm") in ("predicate", "image", "compress", "proof"):
+        from scripts import research_bounded
+        if bus.config.get("study") != "rd-v4" or not bus.config.get("ollama"):
+            raise ValueError("Bounded edits require the local study")
+        return research_bounded.execute(bus, task, inputs, recipe)
     if recipe.get("paradigm")=="fact_locked":
         from scripts import research_fact
-        if bus.config.get("study")!="rd-v3" or not bus.config.get("ollama"):
+        if bus.config.get("study") not in ("rd-v3", "rd-v4") or not bus.config.get("ollama"):
             raise ValueError("Locked edits require the local study")
         return research_fact.execute(bus,task,inputs,recipe)
     if (bus.config.get("version") == "sealed-loop-v3" and not recipe.get("program")
@@ -349,6 +356,9 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 )
             item = dict(binding=binding, result=result)
             write_json(path, item | dict(receipt=digest(item)))
+        if bus.config.get("study") == "rd-v4" and result["local_cpu_seconds"] >= 60:
+            from scripts.research_transport import Pause
+            raise Pause("cpu")
         rows[task] = dict(
             task=task,
             result=result,
@@ -414,6 +424,9 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 from scripts import research_signals as quality
 
                 row["quality"] = quality.evaluate(row, scenes[task])
+            if bus.config.get("study") == "rd-v4":
+                from scripts import research_markers
+                row["markers"] = research_markers.compare(data["ai_draft"], result["rewritten_text"])
             write_json(path, row | dict(receipt=digest(row)))
         progress(row)
     return rows

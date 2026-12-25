@@ -20,6 +20,9 @@ def root_for(name, offline):
 
 def authority(root, cfg):
     # A new output directory must never create a second daily writer budget.
+    if cfg.get("study") == "rd-v4":
+        from scripts.research_rd4 import ROOT
+        return ROOT
     if cfg.get("study")=="rd-v3":
         from scripts.research_rd3 import ROOT
         return ROOT
@@ -57,10 +60,14 @@ def bind(cfg, registered, *, tag=None,cycle=None):
         raise ValueError("rd-v2 requires the single Lightning portfolio")
     if cycle:
         from scripts import research_rd3
-        if (not tag or cfg["track"]!="lamp" or cfg["size"]!=2 or cfg["daily"]!=60 or cfg["wall"]!=7200
+        if (not tag or cfg["track"]!="lamp" or cfg["size"]!=2 or cfg["daily"]!=(32 if cycle=="bounded" else 60) or cfg["wall"]!=7200
                 or registered!=29 or cfg["offline"]):
             raise ValueError("Invalid locked experiment")
-        research_rd3.bind(cfg,cycle)
+        if cycle == "bounded":
+            from scripts import research_rd4
+            research_rd4.bind(cfg)
+        else:
+            research_rd3.bind(cfg,cycle)
     elif not cfg["offline"]:
         if (
             cfg["track"] != "lamp"
