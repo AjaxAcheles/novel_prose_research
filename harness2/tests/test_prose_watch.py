@@ -369,3 +369,13 @@ class FakeRounds(TestCase):
             self.assertEqual(state["usage"]["research"], 4)
             self.assertEqual(state["no_yield"], 2)
             self.assertGreater(len(obs["retrieved"]), 0)
+
+
+class StallRotation(TestCase):
+    def test_consecutive_abstentions_reach_all_six_starting_methods(self):
+        methods = {
+            runner.strategy(dict(models={}, high=n, no_yield=n+4), route.LOCAL[0], "adaptive")
+            ["active"]["editor"]["paradigm"]
+            for n in range(8, 14)
+        }
+        self.assertEqual(methods, set(runner.systems.BUDGETS))

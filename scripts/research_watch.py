@@ -244,7 +244,8 @@ def strategy(state, model, phase):
             return s
     if phase == "adaptive":
         seeds = ("hybrid", "algorithmic", "whole_passage", "classifier", "slots", "two_pass")
-        mode = seeds[(state["high"] + state["no_yield"]) % len(seeds)]
+        # Both counters can advance together, which skips every other mechanism.
+        mode = seeds[(state["high"] - 1) % len(seeds)]
         editor = systems.switch(s["active"]["editor"], "paradigm", mode)
         if mode == "slots":
             editor["selection"] = "broad"
