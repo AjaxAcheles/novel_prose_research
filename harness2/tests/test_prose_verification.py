@@ -115,3 +115,67 @@ class Natural(TestCase):
         b = "She came. He walked."
         r = study.annotate(Note(), {}, {"k": (a, b)})
         self.assertEqual(a[slice(*r["k"]["region"]["D"])], " He ran.")
+
+
+class Metrics(TestCase):
+    def test_requires_right_family_and_intersection(self):
+        from scripts.prose_verification_results import localization
+
+        important = {"source": [2, 7]}
+        flag = {"family": "degree", "source": [1, 4], "revision": [0, 4]}
+        self.assertFalse(localization("motion", important, [flag]))
+        self.assertFalse(localization("degree", important, [flag | {"source": [7, 10]}]))
+        self.assertFalse(localization("degree", important, [flag | {"source": [4, 4]}]))
+        self.assertTrue(localization("degree", important, [flag]))
+
+    def test_fixtures_distinct_and_nonvacuous(self):
+        from scripts.prose_verification_results import controls, structural
+
+        data = controls()
+        self.assertEqual(len(data["items"]), 96)
+        self.assertEqual(len(data["craft"]["items"]), 24)
+        self.assertEqual(data["summary"]["review_all"]["localized"], 0)
+        self.assertEqual(len(data["summary"]["review_all"]["benign_withheld"]), 24)
+        self.assertFalse(data["memory"]["live_store_changed"])
+        self.assertEqual(structural(data), structural(controls()))
+
+    def test_no_model_dependent_metadata(self):
+        from scripts.prose_context_preflight import FIELDS, FLAGS, screen
+
+        phase = {"admit_contextual_trial": True}
+
+        def item(n):
+            return (
+                {k: k + str(n) for k in FIELDS}
+                | dict.fromkeys(FLAGS, True)
+                | {
+                    "draft_words": [500, 750, 1500][n % 3],
+                    "prefix_words": 900,
+                    "scope": "local_development",
+                    "split": "new_development",
+                }
+            )
+
+        data = [item(n) for n in range(24)]
+        self.assertTrue(screen(phase, data, set())["eligible_to_preflight"])
+        self.assertFalse(screen({}, data, set())["eligible_to_preflight"])
+        self.assertFalse(screen(phase, data, {"work20"})["eligible_to_preflight"])
+        data[4]["creator_group"] = data[1]["creator_group"]
+        data[5]["ancestry_record"] = ""
+        data[6]["consent"] = False
+        decision = screen(phase, data, set())
+        self.assertEqual(decision["missing"], [1, 1, 1])
+        self.assertEqual(decision["calls"], 0)
+        with self.assertRaises(ValueError):
+            screen(phase, [item(2) | {"draft": "not permitted"}], set())
+        with self.assertRaises(ValueError):
+            screen(phase, [item(0)] * 25, set())
+
+    def test_analyst_view_quotes_are_escaped(self):
+        from scripts.prose_proxy_report import painted
+
+        before, after = painted("He sat.", "He <ran> & wept.")
+        self.assertIn("<del>", before)
+        self.assertIn("<ins>", after)
+        self.assertIn("&amp;", after)
+        self.assertNotIn("<ran>", after)
