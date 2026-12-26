@@ -401,3 +401,11 @@ class LiveBoundaryFixtures(TestCase):
                 updated, _ = sp.contract(state)
                 self.assertEqual(updated["watch"]["phase"], "adaptive")
                 self.assertEqual(updated["identity"], state["identity"])
+
+
+class EmptyPreflight(TestCase):
+    def test_unmatched_trial_has_no_snapshot_or_candidate(self):
+        with TemporaryDirectory() as tmp, patch.object(sp, "ROOT", Path(tmp)):
+            write_json(Path(tmp)/"reviews/000015.json", transport.seal(dict(phase="adaptive", rows=[], name="empty")))
+            self.assertEqual(sp.update_shortlist(), 0)
+            self.assertFalse(read_json(Path(tmp)/"SHORTLIST.json")["candidates"])

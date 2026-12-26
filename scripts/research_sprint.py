@@ -345,11 +345,13 @@ def update_shortlist():
     cases = {}
     for f in sorted((ROOT / "reviews").glob("*.json")):
         r = dispatch.checked(read(f))
-        if r["phase"] == "comparison":
+        if r["phase"] == "comparison" or not r["rows"]:
             continue
-        snap = dispatch.checked(read(ROOT / "campaigns" / r["name"] / "round-000001/snapshot.json"))
+        folder = ROOT / "campaigns" / r["name"] / "round-000001"
+        snap = dispatch.checked(read(folder / "snapshot.json"))
         for row in qualify(r["rows"]):
-            recipe = snap["arms"][row["arm"]]
+            recipe = (dispatch.checked(read(folder / "composition.json"))
+                      if row["arm"] == "composed" else snap["arms"][row["arm"]])
             k = digest(recipe)
             item = cases.setdefault(k, dict(hash=k, recipe=recipe, stories={}, confirmation="deferred"))
             item["stories"].setdefault(
