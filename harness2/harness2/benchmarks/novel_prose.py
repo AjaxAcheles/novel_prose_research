@@ -90,6 +90,20 @@ class NovelProseAdapter:
         self._scenes = {}
         self._catalog = None
 
+    def editorial_research_hooks(self, *, experimental_failure_memory: bool = False):
+        """Explicit opt-in, synthetic-only observation and design boundaries.
+
+        Do not attach the experiment to a live, enrolled or ordinary benchmark.
+        The default path imports no study modules and creates no files.
+        """
+        if experimental_failure_memory is False:
+            return None
+        if (experimental_failure_memory is not True or self.rewrite_research is not True
+                or self._catalog or self._scenes):
+            raise ValueError("Use a fresh, empty rewrite-research adapter for this experiment")
+        from scripts.main4_redesign.host import Boundaries
+        return Boundaries(self, experimental_failure_memory=True)
+
     def preflight_dev(self):
         if not self.rewrite_research:
             raise ValueError("Requires the isolated development adapter")
