@@ -265,3 +265,35 @@ class ContextWindows(TestCase):
         )
         with self.assertRaises(ValueError):
             panel.screen([], {}, "2026-12-27", set())
+
+
+@skipUnless((RUN / "memory/continuation.json").is_file(), "Local research bundle only")
+class Continuation(TestCase):
+    def test_new_identity_and_negative_history(self):
+        from scripts.main4_redesign import succession
+
+        with (
+            patch.object(
+                host.evidence, "publish", side_effect=AssertionError("Published proposal")
+            ),
+            patch.object(host.editor, "choose", side_effect=AssertionError("Premature worker")),
+        ):
+            x = succession.execute(True)
+            c = x["card"]
+            self.assertFalse(c["dispatch"] or c["published"] or c["promotion"])
+            self.assertNotEqual(c["source"], c["projection"]["source"])
+            self.assertEqual(x["unfiltered_top_one"], "stress.aspect")
+            self.assertEqual(x["scoped_after_load"], "candidate.degree")
+            self.assertNotIn(x["scoped_after_load"], x["unfiltered_under_load"])
+            self.assertEqual(
+                set(x["rejected"]),
+                {
+                    "reuse_old_source",
+                    "stale_parent",
+                    "changed",
+                    "unbound",
+                    "duplicate",
+                    "uncited",
+                    "retired",
+                },
+            )

@@ -153,6 +153,12 @@ class Boundaries:
         """Only propose a new *test*. Never restore a program from an earlier retrieval."""
         return self.lesson(events, self.retired())
 
+    def preview_next_question(self, events):
+        """Build a parent-bound question without publishing or executing it."""
+        from scripts.main4_redesign.succession import preview
+
+        return preview(self, events)
+
     def _active(self, mode):
         require(mode not in self.retired(), "Retired component")
         require(not (RUN / "memory/cycle.json").exists(), "Completed exercise is replay only")

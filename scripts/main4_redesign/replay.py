@@ -164,6 +164,7 @@ def reconstruct():
         represent,
         sensitivity,
         style_controls,
+        succession,
         v_rehearsal,
         verification,
         viewer,
@@ -208,6 +209,7 @@ def reconstruct():
     cycle.execute(experimental_failure_memory=True, verify=True)
     counterexamples.execute(True)
     boundary_check.execute(True)
+    succession.execute(True)
     check()
     print(
         "Opt-in M3 and operator transfer, original disabled configuration and retirement on restart matched.",
