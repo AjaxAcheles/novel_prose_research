@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Six small decisions · E2a evidence reader</title>
+<style>
+:root{--page:#f5f3eb;--paper:#fffef8;--type:#1b322f;--quiet:#506963;--line:#d6dcd1;--sea:#005d53;--wash:#e5efe9;--rust:#8b4421;--light:#f8e9d7;--serif:Georgia,"Times New Roman",serif}
+*{box-sizing:border-box}body{margin:0;background:var(--page);font:16px/1.55 system-ui,sans-serif;color:var(--type)}
+main{max-width:1270px;margin:auto;padding:18px 36px 75px}
+header,.row,nav,.actions,.bar,.buttons{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+header,.row,nav,.bar{justify-content:space-between}
+header{padding:4px 0 18px;border-bottom:1px solid #bac6bb;color:var(--quiet);font-size:14px}
+header strong{font:700 22px var(--serif);color:var(--sea)}header i{font:normal 15px system-ui;color:var(--quiet);padding-left:13px;margin-left:9px;border-left:1px solid #a8bdaf}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font:400 30px/1.15 var(--serif);letter-spacing:-.025em}
+h1{font-size:clamp(40px,5vw,63px);letter-spacing:-.05em;margin:22px 0 6px}
+h2{font-size:36px}h3{font-size:25px}
+.sub{max-width:720px;color:var(--quiet)}
+button,select{appearance:auto;font:600 14px system-ui,sans-serif;cursor:pointer;min-height:42px;padding:9px 14px;background:var(--paper);color:var(--type);border:1px solid #c7d1c8;border-radius:8px;max-width:100%}
+button:hover,select:hover,summary:hover{border-color:var(--sea);color:var(--sea)}
+button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #c26929;outline-offset:3px}
+button[aria-pressed=true],.navsel{background:var(--sea);color:white;border-color:var(--sea)}
+button[aria-pressed=true]:hover{color:white;background:#074841}
+.bar{background:#fbefdf;border:1px solid #e0cfb8;border-radius:12px;margin:20px 0 18px;padding:14px 18px;color:#693919;font-size:14px}
+.bar button{min-height:34px;padding:6px 12px;color:#693919;border-color:#e0cfb8;background:#fff9ef}
+.k,.badge{font-size:11px;font-weight:750;letter-spacing:.115em;line-height:1.4;text-transform:uppercase;color:var(--sea)}
+.badge{color:#81432a;letter-spacing:.05em;background:var(--light);border-radius:25px;padding:6px 11px}
+.actions,.buttons{gap:6px}.actions select{width:248px}
+nav{margin:0 0 18px}.buttons{display:flex;padding:4px;background:#e0e7dd;border-radius:10px}
+.buttons button{border:none;min-height:35px}.buttons button[aria-pressed=false]{background:transparent}.buttons button[aria-pressed=true]{background:var(--sea);color:white}
+article,.panel{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:26px;margin-bottom:15px}
+.topline{margin-bottom:18px}
+.tabs{display:flex;gap:8px;margin-bottom:18px}
+.words{font:20px/1.56 var(--serif);white-space:pre-wrap;color:#243231;max-width:76ch;overflow-wrap:anywhere}
+p.words{margin:8px 0 0}.prose{max-width:77ch;margin:0 auto}
+.tiles{display:grid;gap:16px;grid-template-columns:1fr 1fr;margin:16px 0}
+.tile{min-width:0;background:#f7f7f0;border-radius:12px;border:1px solid #dce1d6;padding:22px 24px}
+.tile .words{font-size:23px;margin-top:12px}
+.tile.cut{background:#edf4ed}
+.tile.draft{background:#f7f2e4}
+mark{color:inherit;background:#f5d7b4;border-radius:2px}
+.cut mark{background:#cce6d4}
+small{display:block;font-size:13px;color:var(--quiet)}
+.controls label{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
+input{accent-color:var(--sea);width:16px;height:16px}
+aside{margin-top:18px;display:grid;grid-template-columns:1.1fr 1fr;gap:22px}
+aside div{background:var(--wash);padding:17px;border-radius:10px;font-size:15px}aside p{margin-top:5px}
+details{padding:14px 0;border-top:1px solid var(--line);margin-top:20px}
+summary{cursor:pointer;color:var(--sea);font-weight:650}
+#reference{padding:16px 0 8px}#reference .words{font-size:18px}
+#long mark{background:#fcdfbb}#long{margin:10px auto;padding:5px 4px}
+#long .words{font-size:21px}
+#long .row{margin-bottom:13px}
+#long .buttons{margin:0 auto}
+#position{font-variant-numeric:tabular-nums}
+#reference .words{margin:7px auto 0}
+#evidence{scroll-margin-top:16px}
+#evidence h3{margin:12px 0}
+#roles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+#roles button{font-weight:450;text-align:left;padding:14px;line-height:1.6;min-height:104px}
+#roles b,#roles span{display:block}#roles span{font-size:13px}#roles b{font-weight:640}
+#proof{border-radius:10px;padding:15px;background:#edf0e8;font-size:15px}
+code{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.id{display:block;margin:.5em 0}
+[data-count]{font-size:32px;font-family:var(--serif)}.figures{display:grid;grid-template-columns:repeat(4,1fr);padding-bottom:18px}
+#log{padding-top:20px}#log li{margin-bottom:8px}
+[hidden]{display:none!important}
+footer{font-size:14px;color:var(--quiet);margin:20px 0}
+@media(max-width:820px){#roles{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:16px 18px 55px}.tiles,aside{grid-template-columns:1fr}.tile .words{font-size:21px}.panel,article{padding:21px}.actions select{width:auto;flex-grow:1}.actions{width:100%;display:grid;grid-template-columns:43px minmax(0,1fr) 43px}}
+@media(max-width:490px){main{padding:14px 11px 45px}.bar{padding:12px}.panel,article,.tile{padding:17px}.words,#long .words{font-size:18px}.actions button{padding:5px}.actions select{padding:8px;font-size:13px}.buttons{gap:2px}.buttons button{padding:8px 11px;font-size:13px}.figures{grid-template-columns:repeat(2,1fr)}h2{font-size:30px}header i{font-size:13px}#position{display:none}}
+@media print{main{padding:0}button,.bar button,nav,.controls{display:none}article,.tile,.panel{border:none}#roles{display:block}}
+</style>
+<main>
+<header><div><strong>Muse AI</strong><i>Research notebook · E2a</i></div><span>Offline · Fictional controls · No responses collected</span></header>
+<h1>Six small decisions</h1>
+<p class="sub">What changes when an editor leaves one detail for the reader to infer, or omits it altogether? Compare the exact prepared versions in context.</p>
+<div class="bar"><span><strong>Study stopped at the first source check.</strong> One attempt charged. No validated result. All six settings are unresolved.</span><button id="jump">See the evidence ↓</button></div>
+<nav><div class="actions"><button id="prev" aria-label="Previous setting">←</button><select id="choose" aria-label="Choose setting"></select><button id="next" aria-label="Next setting">→</button></div><span id="position"></span><div class="buttons"><button id="short">At the edit</button><button id="whole">Full scene</button><button id="display">Evidence</button></div></nav>
+<article id="story">
+ <div class="topline"><p class="k" id="topic"></p><h2 id="name"></h2></div>
+ <details id="past"><summary>Read the preceding prose</summary><div id="reference"><p class="words" id="prefix"></p></div></details>
+ <div id="shortBody">
+  <p class="k">Before the edit</p><p class="words" id="before"></p>
+  <div class="row controls" style="margin-top:22px"><label><input id="highlight" type="checkbox" checked> Highlight differences</label><div class="actions2"><button id="swap">Swap sides</button> <button id="showD">Show draft</button></div></div>
+  <div id="draft" class="tile draft" hidden><span class="k">Original draft · D</span><p class="words" id="draftWords"></p></div>
+  <div class="tiles" id="variants"></div>
+  <p class="k">What follows</p><p id="after" class="words"></p>
+ </div>
+ <div id="long" class="prose" hidden><div class="row"><div class="buttons" id="selectVersion"><button id="vD">Draft</button><button id="vC">Strict</button><button id="vB">Flexible</button></div><small id="wordcount"></small></div><div id="text" class="words"><span id="left"></span><mark id="center"></mark><span id="right"></span></div></div>
+ <aside><div><strong id="question"></strong><p id="risk"></p></div><div><strong>Scope of this fictional permission</strong><p id="permission"></p><p><small id="lock"></small></p></div></aside>
+</article>
+<section class="panel" id="evidence" hidden>
+ <div class="row"><p class="k">Assignment record</p><span class="badge">No validated delivery</span></div>
+ <h3 id="setting"></h3><p id="why"></p>
+ <div id="roles"></div>
+ <div id="proof" aria-live="polite"></div>
+ <details id="account"><summary>Study totals and immutable event trail</summary><div id="log">
+ <div class="figures"><div><div data-count>24</div><small>Authorized maximum</small></div><div><div data-count>1</div><small>Charged and settled</small></div><div><div data-count>23</div><small>Unused and void</small></div><div><div data-count>0</div><small>Pending</small></div></div>
+ <p>The Sol medium client confirmed its model, effort, ephemeral state and tool isolation before submission. Its warning arrived before a usable answer was recorded. The warning body was not saved. Backend processing is unknown. No retry or model switch occurred.</p>
+ <p style="margin:12px 0">All assigned settings remain in the analysis. No preference, tie or disagreement was observed. The supported net for either direction can range from −6 to +6. Omitting one setting leaves −5 to +5.</p>
+ <p class="k">Local event chain · UTC</p><ol id="history"></ol>
+ <p class="k">Approved manifest · SHA-256</p><code class="id" id="manifest"></code>
+ </div></details>
+ <button id="back">Return to the passages</button>
+</section>
+<footer>These alternatives were prepared before the study. They are not live model outputs. The notes describe the supervising researcher's preflight concerns. This page has no network, voting or save function.</footer>
+</main>
+<script type="application/json" id="data">@@RECORDS@@</script>
+<script>
+"use strict";
+const el=k=>document.getElementById(k), set=(k,v)=>{el(k).textContent=v};
+const db=JSON.parse(el("data").textContent);
+let pos=0,tab="short",version="C",flipped=false,role=0;
+const pressed=(id,yes)=>el(id).setAttribute("aria-pressed",yes);
+function paragraph(parent,text,tag="p"){const p=document.createElement(tag);p.textContent=text;parent.appendChild(p);return p}
+function inspect(n){
+ role=n;const r=db.cards[pos].roles[n],o=el("proof");
+ [...el("roles").children].forEach((v,i)=>v.setAttribute("aria-pressed",i===n));
+ o.replaceChildren();paragraph(o,r.charged?"One charged dispatch · event_warning":"Not attempted after the terminal stop","strong");
+ paragraph(o,r.charged?"No usable response, citation or source verdict. No inference about the edit is possible.":"No response exists. No evidence of a literary preference, permission use or safety finding.");
+ paragraph(o,"Packet digest","small");paragraph(o,r.packet_sha256,"code").className="id";
+ if(r.receipt){paragraph(o,"Settled receipt","small");paragraph(o,r.receipt,"code").className="id"}
+}
+function render(){
+ const c=db.cards[pos],s=c.setting;el("choose").value=pos;set("position","Setting "+(pos+1)+" of 6");
+ for(const [k,v] of [["short","short"],["whole","whole"],["display","evidence"]])pressed(k,tab===v);
+ el("story").hidden=tab==="evidence";el("evidence").hidden=tab!=="evidence";
+ el("long").hidden=tab!=="whole";el("shortBody").hidden=tab!=="short";
+ set("topic",s.topic+" · Paragraph "+s.source_paragraph);set("name",c.name);set("draftWords",c.D);
+ set("prefix",c.prefix);set("before",c.before);set("after",c.after);set("permission",c.permission);
+ set("question",c.question);set("risk",c.note);set("lock","Locked wording · “"+c.lock+"”");
+ set("showD",el("draft").hidden?"Show draft":"Hide draft");
+ const tiles=el("variants");tiles.replaceChildren();
+ for(const key of flipped?["B","C"]:["C","B"]){
+  const node=document.createElement("section");node.className="tile"+(key==="B"?" cut":"");
+  paragraph(node,key==="B"?"Flexible · B":c.id==="03"?"Strict · C2":"Strict · C","div").className="k";
+  const text=paragraph(node,"");text.className="words";
+  for(const row of c.segments){let part=row[key==="C"?1:2];if(part)paragraph(text,part,row[0]!=="equal"&&el("highlight").checked?"mark":"span")}
+  tiles.appendChild(node)
+ }
+ set("left",c.head);set("center",c[version]);set("right",c.tail);set("wordcount",c.words[version]+" words");
+ for(const k of "DCB")pressed("v"+k,k===version);
+ set("setting",c.name+" · "+s.exposure);
+ set("why",s.charged?"The first source check was interrupted. The other three roles were never attempted.":"The study stopped before this setting. The four cards show the intended assignments only.");
+ const roles=el("roles");roles.replaceChildren();
+ c.roles.forEach((r,i)=>{
+  const b=document.createElement("button");b.onclick=()=>inspect(i);
+  paragraph(b,"Position "+r.position,"small").style.color="inherit";
+  paragraph(b,r.role==="review"?"Check "+(r.local_mapping==="B"?"flexible":"strict"):"Read · "+r.local_mapping,"b");
+  paragraph(b,r.charged?"Warning · stopped":"Unattempted","span");roles.appendChild(b)
+ });inspect(role)
+}
+function change(n){pos=(n+6)%6;flipped=false;role=0;el("draft").hidden=true;render()}
+for(const [i,c] of db.cards.entries())el("choose").add(new Option((i+1)+" · "+c.name,i));
+for(const [kind,when,id] of db.events){let x=paragraph(el("history"),kind+" · "+when.slice(11,23),"li");paragraph(x,id,"code").className="id"}
+set("manifest",db.ledger.manifest);
+el("choose").onchange=e=>change(Number(e.target.value));
+el("prev").onclick=()=>change(pos-1);el("next").onclick=()=>change(pos+1);
+el("highlight").onchange=render;el("swap").onclick=()=>{flipped=!flipped;render()};
+el("showD").onclick=()=>{el("draft").hidden=!el("draft").hidden;render()};
+for(const k of "DCB")el("v"+k).onclick=()=>{version=k;render()};
+for(const [id,view] of [["short","short"],["whole","whole"],["display","evidence"],["back","short"],["jump","evidence"]]){
+ el(id).onclick=()=>{tab=view;render();if(id==="jump")el("account").open=true}
+}
+render();
+</script></html>
