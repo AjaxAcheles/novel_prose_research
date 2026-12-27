@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@CSP@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
+<title>Two readings · Private edition</title>
+<style>
+:root{--paper:#fbf8f0;--card:#fffef9;--ink:#262d2d;--second:#65645b;--line:#d9d6ca;--teal:#11544d;--tint:#e5f0e7;--clay:#8b492e;--size:20px;color-scheme:light}
+body.night{--paper:#15201f;--card:#1d2b29;--ink:#f5f1df;--second:#bdc5bc;--line:#445955;--teal:#a5e4d6;--tint:#28443d;--clay:#eab799;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main,.bar{width:min(1280px,94%);margin:auto}h1,h2,h3,p{margin:0 0 .8em}h1,h2,.brand{font-family:Georgia,serif;font-weight:400;line-height:1.17}h1{font-size:clamp(34px,5vw,58px);letter-spacing:-.035em;margin:12px 0}h2{font-size:clamp(25px,3vw,32px);margin:0 0 16px}h3{font-size:16px;color:var(--teal)}strong{font-weight:650}small,.small{font-size:14px;color:var(--second)}.tag{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.15em;color:var(--clay)}button,a,select,textarea{font:inherit;color:inherit}button,select,.btn{border:1px solid var(--line);padding:.55em .94em;background:var(--card);border-radius:9px;cursor:pointer;font-weight:550;font-size:15px}button:hover:not(:disabled),.btn:hover{border-color:var(--teal);background:var(--tint);color:var(--ink)}:focus-visible{outline:3px solid var(--clay);outline-offset:3px}button:disabled{opacity:.48;cursor:default}.chosen,.primary,button[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:var(--paper)}.flat{background:transparent;border-color:transparent}button[aria-pressed=true]:hover{background:var(--teal);color:var(--paper)}.row,.bar,.spread{display:flex;flex-wrap:wrap;align-items:center;gap:9px}.bar,.spread{justify-content:space-between}.bar{padding:18px 0;gap:14px}.brand{font-size:25px}.brand i{font-size:19px;color:var(--clay)}header{border-bottom:1px solid var(--line)}.hero{width:min(765px,98%);margin:46px auto 29px}#dots{display:flex;gap:4px;margin-top:15px}#dots button{flex:1;height:8px;min-width:1px;padding:0;background:var(--line);border:0;border-radius:4px}#dots .done{background:var(--teal)}#dots .here{background:var(--clay);box-shadow:0 0 0 2px var(--paper),0 0 0 3px var(--clay)}
+.paper,.prompt{border:1px solid var(--line);background:var(--card);border-radius:14px}.paper{padding:clamp(21px,3.2vw,50px);margin:0 auto}.prompt{padding:clamp(20px,3vw,36px);max-width:820px;margin:26px auto}.page{font-family:Georgia,"Times New Roman",serif;font-size:var(--size);line-height:1.72;white-space:pre-wrap;max-width:65ch;overflow-wrap:anywhere;margin:auto}.page::selection,mark::selection{background:#eccb87;color:#182b2a}.page.first::first-letter{font-size:1.5em;color:var(--clay)}.tabs{background:var(--paper);position:sticky;top:0;z-index:3;padding:12px 0;border-bottom:1px solid var(--line);margin:0 auto 16px}.single{max-width:820px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}.grid>*,.box>*{min-width:0}.grid>.paper{margin:0}.box{margin:20px 0;padding:15px;border:1px solid var(--line);border-radius:8px}.ink{color:var(--teal)}.space{margin-top:22px}mark{color:var(--ink);background:var(--tint)}textarea{width:100%;background:var(--paper);padding:10px;border:1px solid var(--line);border-radius:8px;resize:vertical;font-family:Georgia,serif;line-height:1.45;font-size:17px}label{display:block;font-size:14px;font-weight:600}select{width:100%;margin-top:5px}.settings{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.cost{display:block;color:var(--clay);margin:12px 0}footer{margin:48px auto;padding:24px 0;border-top:1px solid var(--line);max-width:820px}summary{cursor:pointer}.end{margin-top:25px}#alert{color:var(--clay);font-size:15px}#notice{padding:.5em 0}#canon{scroll-margin-top:73px}#vote{scroll-margin-top:80px}#work .tag{user-select:none}.inline{display:inline-flex;gap:7px;align-items:center}input[type=checkbox]{height:17px;width:17px;accent-color:var(--teal)}[hidden]{display:none!important}#summary{max-width:650px;margin:auto}details p{margin:10px auto}.mini{font-size:14px;padding:.4em .7em}
+@media(max-width:760px){.settings,.grid{grid-template-columns:1fr}.hero{margin:26px auto 22px}.tabs{gap:5px}.tabs button{padding:8px 10px}.paper{padding:20px}.bar{padding:14px 0}.brand{font-size:22px}button,select{font-size:14px}.tabs .row{gap:4px}.tabs{padding:8px 0}.page{font-size:min(var(--size),24px)}.hero p{font-size:15px}.grid .paper{max-height:64vh;overflow:auto}.small{font-size:13px}}
+</style></head>
+<body>
+<header><div class="bar"><div class="brand">Two readings <i id="edition"></i></div>
+<div class="row"><button class="flat" id="smaller" aria-label="Decrease type size">A−</button><button class="flat" id="larger" aria-label="Increase type size">A+</button><button id="mode" class="mini">Night</button><button id="save" disabled class="mini">Export finished</button></div></div></header>
+<main>
+<section class="hero">
+<div class="spread"><div class="tag" id="number"></div><span class="small" id="progress"></span></div>
+<div id="dots" aria-label="Go to a pair"></div>
+<h1>Which belongs in this book?</h1>
+<p>Read the opening, then both continuations. Some differences are small. Choose on the strength of the writing. You can prefer neither or leave a pair undecided.</p>
+<details class="small"><summary>About the reading and your privacy</summary>
+<p>Use one edition only. Each pair stands on its own. You may see the same passage again. Two or three pairs make a good sitting. You can skip a pair and return later.</p>
+<p>Lock your first impression before looking at the differences. On the next screen you can say why. No name is needed. This file sends nothing. Export includes only finished entries. Keep any file you export private until you decide to share it. An unfinished choice stays on this device.</p>
+</details>
+<div id="notice" class="small" role="status"></div>
+</section>
+<div id="normal">
+<nav class="spread tabs" aria-label="Reading sections"><div class="row" id="tabs">
+<button data-pane="lead">Opening</button><button data-pane="A">A</button><button data-pane="B">B</button><button data-pane="both">Both</button>
+</div><button class="flat ink" id="jump">Choice ↓</button></nav>
+<div id="canon"><div id="work"></div><div class="row space single" style="margin-left:auto;margin-right:auto"><button id="turn" class="primary"></button><button class="flat" id="up">Back to top ↑</button></div></div>
+<section class="prompt" id="vote">
+<div id="first"><div class="tag">First impression</div><h2>Which would you keep reading?</h2>
+<div class="row" id="choices">
+<button data-choice="A">I prefer A</button><button data-choice="B">I prefer B</button><button data-choice="equal">Equally good</button><button data-choice="unable">I can’t tell</button></div>
+<p class="small space">Locking this choice is final. You can add evidence afterward. Skip to leave it open.</p>
+<div class="spread"><button disabled id="lock" class="primary">Lock this choice</button><button class="flat" id="skip">Skip for now →</button></div>
+</div>
+<div id="why" hidden>
+<div class="spread"><div class="tag" id="locked"></div><button id="find" class="mini">See the differences ↑</button></div>
+<h2 class="space">What did you notice?</h2>
+<div class="settings">
+<label>How certain are you?<select id="confidence"><option value="">Choose…</option><option value="low">A little</option><option value="medium">Fairly</option><option value="high">Very</option></select></label>
+<label>How far does it reach?<select id="extent"><option value="">Choose…</option><option value="line">A local effect</option><option value="scene">Across the scene</option><option value="unclear">Unclear</option></select></label>
+<label>Any cost to your choice?<select id="offset"><option value="">Choose…</option><option value="none">None that I saw</option><option value="cost">Yes</option><option value="unsure">Unsure</option></select></label>
+</div>
+<div id="evidence"><p class="space">Which words made the difference? Select a short, unique passage on each side above, or type it exactly. For a cut, choose a surviving phrase nearby.</p>
+<p class="small">Up to 180 characters on each side. For an effect across the scene, cite two separate places if you can. If you can’t locate it, your first impression still counts as a preference.</p>
+<div id="fields"></div>
+<div class="row"><button id="more" class="mini">Add another place</button><button id="none" class="mini">Save preference without excerpts</button></div></div>
+<div id="alert" role="alert"></div>
+<div class="spread space"><button id="finish" class="primary">Finish this pair</button><button id="later" class="flat">Leave notes for later →</button></div></div>
+<div id="saved" hidden><h2>Reading saved</h2><p id="verdict"></p><button class="primary" id="advance">Continue →</button></div>
+</section></div>
+<div id="summary" class="prompt" hidden><div class="tag">End of this edition</div><h2>Thank you for reading.</h2><p>You have finished every comparison. Export your readings if you want a copy or wish to share them. Nothing has been sent.</p><div class="row"><button id="all" class="primary">Export readings</button><button id="check">Review pairs</button></div></div>
+<footer class="small"><div class="spread"><button id="prev">← Previous pair</button><button id="next">Next pair →</button></div><p class="space">Private reading edition · No network connection required</p><div id="exported" role="status"></div></footer>
+</main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), db=JSON.parse(el('data').textContent), cards=db.cards;
+const key='two-readings-'+db.book;
+const choices={A:'I prefer A',B:'I prefer B',equal:'Equally good',unable:'I can’t tell'};
+const selects=['confidence','extent','offset'];
+let local=true, data={answers:{},at:0,size:20,night:false}, pane='lead', selected='', assist=false, slot=0;
+const current=()=>cards[data.at], state=()=>data.answers[current().ticket], total=()=>cards.filter(c=>data.answers[c.ticket]?.finished).length;
+const go=id=>el(id).scrollIntoView({block:'start'});
+try{
+ const a=JSON.parse(localStorage.getItem(key));
+ if(a && a.answers && Number.isInteger(a.at) && cards[a.at])data=a
+}catch{local=false}
+function save(){
+ try{if(local)localStorage.setItem(key,JSON.stringify(data))}catch{local=false}
+ el('notice').textContent=local?'Saved in this browser. Export before clearing site data or moving this file.':'Browser storage unavailable. Keep this page open and export finished entries before closing.'
+}
+function theme(){
+ document.body.classList.toggle('night',data.night);
+ el('mode').textContent=data.night?'Day':'Night';
+ document.documentElement.style.setProperty('--size',Math.min(28,Math.max(16,data.size))+'px');save()
+}
+el('smaller').onclick=()=>{data.size=Math.max(16,data.size-2);theme()};
+el('larger').onclick=()=>{data.size=Math.min(28,data.size+2);theme()};
+el('mode').onclick=()=>{data.night=!data.night;theme()};
+function bar(){
+ el('edition').textContent=' / '+db.edition[0].toUpperCase()+db.edition.slice(1);
+ el('number').textContent='Pair '+String(data.at+1).padStart(2,'0')+' of '+cards.length;
+ el('progress').textContent=total()+' finished';
+ el('save').disabled=!total();el('dots').replaceChildren();
+ cards.forEach((c,i)=>{
+  const b=document.createElement('button'), finished=data.answers[c.ticket]?.finished;
+  b.className=(data.at===i?'here':finished?'done':'');
+  b.setAttribute('aria-label','Pair '+(i+1)+(finished?', finished':''));
+  b.title=b.getAttribute('aria-label');b.onclick=()=>show(i);el('dots').append(b)
+ });
+ el('prev').disabled=data.at===0;el('next').disabled=data.at===cards.length-1
+}
+function mark(p,a,b){
+ const x=a.split('\n\n'), y=b.split('\n\n');
+ x.forEach((line,i)=>{
+  if(i)p.append('\n\n');
+  if(y.includes(line)){p.append(line);return}
+  const m=document.createElement('mark');m.textContent=line;p.append(m)
+ })
+}
+function column(side,container){
+ const src=current();
+ const card=document.createElement('article'),name=document.createElement('div'),words=document.createElement('div');
+ card.className='paper';name.className='tag';name.style.marginBottom='1em';
+ name.textContent=side==='lead'?'The opening':'Continuation '+side;
+ words.className='page'+(side==='lead'?' first':'');words.id='words'+side;
+ if(side==='lead')words.textContent=src.preceding;
+ else if(assist)mark(words,src[side],src[side==='A'?'B':'A']);
+ else words.textContent=src[side];
+ card.append(name,words);
+ if(side!=='lead'&&state()&&!state().finished&&['A','B'].includes(state().choice)){
+  const b=document.createElement('button');b.className='mini space';b.textContent='Use selected words from '+side;
+  b.onmousedown=e=>e.preventDefault();
+  b.onclick=()=>{
+   const s=getSelection(), quote=s.toString().trim();
+   if(!s.rangeCount||!words.contains(s.anchorNode)||!words.contains(s.focusNode)||!unique(src[side],quote)){
+    b.textContent='Select a unique excerpt, up to 180 characters';return
+   }
+   const target=el(side.toLowerCase()+slot);target.value=quote;draft();
+   b.textContent='Copied to excerpt '+(slot+1)+' ✓';
+   if(el('a'+slot).value&&el('b'+slot).value){go('vote');el('effect'+slot).focus()}
+  };
+  card.append(b)
+ }
+ container.append(card)
+}
+function read(v,move=true,highlight=false){
+ pane=v;assist=Boolean(state())&&highlight;
+ const w=el('work');w.replaceChildren();w.className=v==='both'?'grid':'single';w.style.margin='auto';
+ for(const side of v==='both'?['A','B']:[v])column(side,w);
+ for(const x of document.querySelectorAll('[data-pane]'))x.setAttribute('aria-pressed',x.dataset.pane===v?'true':'false');
+ el('turn').textContent=v==='lead'?'Read A →':v==='A'?'Read B →':state()?'Back to notes ↓':'Make a choice ↓';
+ if(move)go('canon')
+}
+el('turn').onclick=()=>pane==='lead'?read('A'):pane==='A'?read('B'):go('vote');
+el('up').onclick=()=>go('canon');el('jump').onclick=()=>go('vote');
+for(const x of document.querySelectorAll('[data-pane]'))x.onclick=()=>read(x.dataset.pane);
+function fieldset(){
+ const f=el('fields');f.replaceChildren();
+ for(let i=0;i<2;i++){
+  const b=document.createElement('div');b.className='box';b.id='block'+i;
+  const title=document.createElement('h3');title.textContent='Place '+(i+1);b.append(title);
+  const pair=document.createElement('div');pair.className='grid';b.append(pair);
+  for(const k of ['a','b','effect']){
+   const label=document.createElement('label');const effect=k==='effect';
+   label.textContent=effect?'What changed for you? Up to 240 characters.':k.toUpperCase()+' · exact words';
+   const t=document.createElement('textarea');t.id=k+i;t.maxLength=effect?240:180;t.rows=effect?3:2;
+   t.onfocus=()=>{slot=i};t.oninput=draft;label.append(t);(effect?b:pair).append(label)
+  }
+  f.append(b)
+ }
+}
+function choose(v){
+ selected=v;
+ for(const b of document.querySelectorAll('[data-choice]'))b.setAttribute('aria-pressed',b.dataset.choice===v?'true':'false');
+ el('lock').disabled=!v
+}
+for(const b of document.querySelectorAll('[data-choice]'))b.onclick=()=>choose(b.dataset.choice);
+function draft(){
+ const s=state();if(!s||s.finished)return;
+ for(const k of selects)s[k]=el(k).value;
+ s.evidence=[];
+ for(let i=0;i<=(s.second?1:0);i++)s.evidence.push(Object.fromEntries(['a','b','effect'].map(k=>[k,el(k+i).value])));
+ el('alert').textContent='';save()
+}
+function ballot(){
+ const s=state();choose('');el('alert').textContent='';
+ el('first').hidden=!!s;el('why').hidden=!s||s.finished;el('saved').hidden=!s?.finished;
+ el('jump').textContent=s?'Notes ↓':'Choice ↓';
+ if(!s)return;
+ if(s.finished){el('verdict').textContent=choices[s.choice];return}
+ el('locked').textContent='Locked · '+choices[s.choice];
+ for(const k of selects)el(k).value=s[k]||'';
+ el('evidence').hidden=!['A','B'].includes(s.choice);
+ el('block1').hidden=!s.second;el('more').textContent=s.second?'Remove second place':'Add another place';
+ for(let i=0;i<2;i++)for(const k of ['a','b','effect'])el(k+i).value=s.evidence[i]?.[k]||'';
+}
+el('lock').onclick=()=>{
+ if(!selected||state())return;
+ data.answers[current().ticket]={choice:selected,evidence:[],second:false,finished:false};
+ save();ballot();read(pane,false);go('vote')
+};
+el('find').onclick=()=>{read('both',true,true);const first=document.querySelector('#work mark');if(first)first.scrollIntoView({block:'center'})};
+for(const k of selects)el(k).onchange=draft;
+el('more').onclick=()=>{
+ const s=state();if(s.second&&Object.values(s.evidence[1]||{}).some(Boolean)&&!confirm('Remove the second excerpt and its note?'))return;
+ s.second=!s.second;slot=s.second?1:0;if(!s.second)s.evidence=s.evidence.slice(0,1);save();ballot()
+};
+function unique(text,q){return q.trim().length>0&&Array.from(q).length<=180&&text.includes(q)&&text.indexOf(q)===text.lastIndexOf(q)}
+function finish(skip){
+ const c=current(),s=state();if(!s||s.finished)return;
+ const bad=msg=>{el('alert').textContent=msg;go('alert')};
+ if(!selects.every(k=>s[k]))return bad('Choose confidence, reach and cost. Unclear and unsure are valid answers.');
+ let evidence=[];
+ if(!skip&&['A','B'].includes(s.choice)){
+   evidence=s.evidence.map(x=>({a:x.a.trim(),b:x.b.trim(),effect:x.effect.trim()}));
+   if(!evidence.length||evidence.some(r=>!unique(c.A,r.a)||!unique(c.B,r.b)||!r.effect))return bad('Choose unique, exact words on each side and describe the effect, or save your preference without excerpts.')
+ }
+ if(skip&&s.evidence.some(x=>Object.values(x).some(Boolean))&&!confirm('Finish without the excerpts or notes you typed?'))return;
+ s.evidence=evidence;s.finished=true;save();advance()
+}
+el('none').onclick=()=>finish(true);el('finish').onclick=()=>finish(false);
+function show(i){
+ data.at=i;slot=0;el('normal').hidden=false;el('summary').hidden=true;
+ read('lead',false);ballot();bar();save();window.scrollTo(0,0)
+}
+function advance(){
+ if(total()===cards.length){bar();el('normal').hidden=true;el('summary').hidden=false;go('summary');return}
+ for(let j=1;j<=cards.length;j++){
+  const i=(data.at+j)%cards.length;
+  if(!data.answers[cards[i].ticket]?.finished){show(i);return}
+ }
+}
+for(const id of ['skip','advance','later'])el(id).onclick=advance;
+el('prev').onclick=()=>show(Math.max(0,data.at-1));el('next').onclick=()=>show(Math.min(cards.length-1,data.at+1));
+el('check').onclick=()=>show(0);
+function payload(){
+ const responses=cards.filter(c=>data.answers[c.ticket]?.finished).map(c=>{
+  const {choice,confidence,extent,offset,evidence}=data.answers[c.ticket];
+  return {ticket:c.ticket,choice,confidence,extent,offset,evidence}
+ });
+ return {version:'W1.1-reading',edition:db.edition,book:db.book,submission:responses.length===cards.length?'complete':'partial',responses}
+}
+function download(){
+ const obj=payload();
+ if(!obj.responses.length)return;
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));
+ a.download=db.edition+'-'+obj.submission+'-'+total()+'.json';a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+ el('exported').textContent='Export requested for '+total()+' finished pairs. Nothing was sent.';
+ el('notice').textContent=el('exported').textContent
+}
+el('save').onclick=download;el('all').onclick=download;
+fieldset();theme();show(data.at);
+if(total()===cards.length)advance()
+</script>
+</body></html>

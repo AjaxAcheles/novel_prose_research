@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@CSP@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>How much changed? · W1.1</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f6f5f0;--card:#fffefb;--ink:#182c2a;--green:#10554b;--shade:#e0eee8;--edge:#d5d7cb;--sand:#faeac3;--rust:#874525;--mid:#566462;--book:Georgia,"Times New Roman",serif}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,sans-serif}main,.wide{width:min(1190px,94%);margin:auto}
+header{background:var(--ink);color:white;padding:19px 0}header strong{letter-spacing:.02em}header span{font-size:14px;color:#deede6}
+.row,.spread{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}
+h1,h2,p{margin:0 0 12px}h1,h2{font:400 clamp(36px,4vw,52px)/1.18 var(--book);letter-spacing:-.03em}h2{font-size:30px}h3{font-size:17px;margin:6px 0}
+button,select{font:600 15px/1.4 system-ui,sans-serif;background:var(--card);border:1px solid var(--edge);border-radius:8px;color:var(--ink);cursor:pointer;padding:10px 15px}
+button:hover,select:hover{border-color:var(--green)}button.active{background:var(--green);color:white;border-color:var(--green)}:focus-visible{outline:3px solid var(--rust);outline-offset:3px}
+.intro{margin:30px 0}.intro p,.small{color:var(--mid)}.intro p{max-width:76ch}.small{font-size:14px}
+.tag{color:var(--rust);font-size:12px;letter-spacing:.13em;text-transform:uppercase;font-weight:700}.tag.green{color:var(--green)}
+nav{margin:28px 0 18px;padding:14px 0;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+#cases button{flex:1;text-align:left;padding:13px 17px;min-width:160px}#cases span{font-size:13px;font-weight:400;display:block;margin-top:2px}
+.panel,.card,details{border-radius:12px;background:var(--card);border:1px solid var(--edge);padding:clamp(18px,2vw,28px)}
+.panel{margin:21px auto}.stack{margin:18px 0}.layout{display:grid;grid-template-columns:1fr 1fr;gap:14px}.layout>*{min-width:0}.card{border-top:3px solid var(--green)}.card.keep{border-top-color:#a5afa4}.card p:first-child{margin-top:0}
+.lit,.neighbor{font:20px/1.6 var(--book);white-space:pre-wrap;overflow-wrap:anywhere}.neighbor{font-size:17px;color:var(--mid);margin-top:10px}.lit{margin:10px 0 0}.stamp{font-size:13px;background:var(--shade);color:var(--green);padding:4px 9px;border-radius:4px}
+mark{background:var(--sand);color:inherit;border-radius:2px}.base mark{background:#f9dfd8}.base{background:#fbfaf4}
+#chapter,#prefix{max-width:66ch;margin:25px auto}.controls{margin:0 0 16px}#note{max-width:90ch}
+details{margin:12px 0}summary{cursor:pointer;font-weight:600}summary+p,summary+div{margin-top:14px}pre,code{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 ui-monospace,monospace}pre{margin:5px 0;padding:14px;background:var(--paper);border-radius:8px}blockquote{margin:12px 0;font:18px/1.5 var(--book);border-left:3px solid var(--edge);padding-left:13px;white-space:pre-wrap}article+article{border-top:1px solid var(--edge);margin-top:20px;padding-top:14px}
+footer{border-top:1px solid var(--edge);padding:20px 0 55px;margin-top:40px}.hint{background:var(--shade);padding:13px 18px;border-radius:10px;font-size:15px}
+[hidden]{display:none!important}input[type=checkbox]{accent-color:var(--green);width:16px;height:16px}
+@media(max-width:710px){.layout{grid-template-columns:1fr}#cases button{padding:10px 12px;min-width:43%;font-size:14px}.row{gap:6px}button,select{font-size:14px;padding:9px}.lit{font-size:18px}#tabs{display:grid;grid-template-columns:1fr 1fr}.intro{margin-top:20px}#cases span{font-size:12px}.tag{font-size:11px}}
+</style></head>
+<body>
+<header><div class="wide spread"><strong>Harness² &nbsp; / &nbsp; W1.1</strong><span>Researcher view · Contains the key</span></div></header>
+<main>
+<section class="intro"><div class="tag">Four fictional settings · Eight isolated responses</div><h1>Where did the writer intervene?</h1>
+<p>One writer received a paragraph number. The other chose where to edit. Both could leave the draft alone. The reference was prepared before either response.</p>
+<div class="hint">4 changes · 4 KEEP decisions · 0 reader responses. Source review was by the supervising AI. No literary winner has been established.</div></section>
+<div id="cases" class="row"></div>
+<nav class="spread"><div id="tabs" class="row"><button data-tab="cuts">At a glance</button><button data-tab="text">Full passages</button><button data-tab="review">Source review</button><button data-tab="proof">Receipts</button></div><span class="tag" id="focus"></span></nav>
+<h2 id="title"></h2><p id="note"></p>
+<details id="previous"><summary>Read the preceding passage</summary><div id="prefix" class="lit"></div></details>
+<section id="cuts">
+<div class="spread controls"><label class="row"><input type="checkbox" checked id="paint"> Highlight wording changes</label><label class="row"><input type="checkbox" id="near"> Show neighboring paragraphs</label></div>
+<p class="small">Rose marks original words changed in at least one version. Gold marks new wording. Numbering follows the draft even when a passage splits into several paragraphs.</p>
+<div id="short"></div></section>
+<section id="text"><div class="row controls" id="editions"></div><div class="panel"><div id="chapter" class="lit"></div></div></section>
+<section id="review"><p class="hint">Parent AI review only. Shared model family and prior exposure. A pass allows comparison and says nothing about preference.</p><div id="assertions"></div></section>
+<section id="proof"><div id="tickets"></div><details><summary>Campaign totals and receipt chain</summary><pre id="ledger"></pre></details></section>
+<footer class="spread"><span class="small">Closed · No additional calls · No production changes</span><button id="forward">Next work →</button></footer>
+</main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),db=JSON.parse(el('data').textContent);
+const labels={A:'Draft',B:'Prepared reference',C:'Given a location',D:'Free choice'};
+const node=(tag,cls,text='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e};
+const add=(root,tag,cls,text)=>{const a=node(tag,cls,text);root.append(a);return a};
+let at=0,tab='cuts',version='A';
+function button(root,text,fn){const b=add(root,'button','',text);b.onclick=fn;return b}
+const pretty=x=>JSON.stringify(x,null,2);
+function highlight(t,parts,original){
+ if(!original){
+  for(const [op,a,b] of parts)if(b)add(t,el('paint').checked&&op!=='equal'?'mark':'span','',b)
+  return
+ }
+ const text=parts.A.map(s=>s[1]).join(''),flag=Array(text.length).fill(false);
+ for(const edges of Object.values(parts)){
+  let n=0;
+  for(const [op,a] of edges){if(op!=='equal')flag.fill(true,n,n+a.length);n+=a.length}
+ }
+ let i=0;while(i<text.length){let j=i+1;while(flag[j]===flag[i])j++;add(t,flag[i]&&el('paint').checked?'mark':'span','',text.slice(i,j));i=j}
+}
+function draw(){
+ const c=db.cases[at];el('short').replaceChildren();
+ for(const w of c.windows){
+  const area=add(el('short'),'div','stack');
+  add(area,'div','tag green','Paragraph '+w.p+(w.p===c.focus?' · Nominated':' · Elsewhere'));
+  if(el('near').checked&&w.left)add(area,'p','neighbor',w.left);
+  const grid=add(area,'div','layout stack');
+  for(const k of 'ABCD'){
+   const parts=w.segments[k],same=parts.every(e=>e[0]==='equal');
+   const block=add(grid,'div','card '+(k==='A'?'base':same?'keep':''));
+   const top=add(block,'div','spread');
+   add(top,'strong','',k+' · '+labels[k]);
+   const tag=k==='A'?'Source':!same?'Changed':c.whole.A===c.whole[k]?'KEEP':'Same here';
+   add(top,'span','stamp',tag);
+   const t=add(block,'div','lit');
+   highlight(t,k==='A'?w.segments:parts,k==='A')
+  }
+  if(el('near').checked&&w.right)add(area,'p','neighbor',w.right)
+ }
+}
+function tabTo(id){
+ tab=id;
+ for(const b of document.querySelectorAll('[data-tab]')){
+  const yes=b.dataset.tab===id;el(b.dataset.tab).hidden=!yes;b.classList.toggle('active',yes);b.setAttribute('aria-pressed',String(yes))
+ }
+}
+function full(k){
+ version=k;el('chapter').textContent=db.cases[at].whole[k];
+ for(const b of el('editions').children)b.classList.toggle('active',b.dataset.ver===k)
+}
+function run(i){
+ at=i;const c=db.cases[at];
+ Array.from(el('cases').children).forEach((b,j)=>b.classList.toggle('active',j===at));
+ el('title').textContent=c.title;el('note').textContent=c.intent.opportunity;
+ el('focus').textContent='Nominated ¶ '+c.focus+' · '+c.intent.function;
+ el('previous').open=false;el('prefix').textContent=c.context;
+ draw();full(version);
+ const checks=el('assertions'),tx=el('tickets');checks.replaceChildren();tx.replaceChildren();
+ const ref=add(checks,'div','panel');
+ add(ref,'h3','','Protected wording');add(ref,'blockquote','',c.intent.lock);
+ add(ref,'h3','','Reference rationale');add(ref,'p','',c.intent.benefit);
+ add(ref,'h3','','Possible cost');add(ref,'p','',c.intent.cost);
+ for(const k of 'CDB'){
+  const section=add(checks,'details',''),m=c.marks[k];
+  add(section,'summary','',k+' · '+labels[k]+(m.claims.length?' · Source check passed':' · Identity'));
+  add(section,'p','',m.comment);
+  m.claims.forEach(([label,a,b,reason],ix)=>{
+   const h=add(section,'article','');
+   add(h,'div','tag',(ix+1)+' · '+label);add(h,'h3','',c.intent.commitments[ix]);
+   add(h,'div','small','Source');add(h,'blockquote','',a);add(h,'div','small','Proposed');add(h,'blockquote','',b);add(h,'p','',reason)
+  });
+  add(section,'code','',m.bind)
+ }
+ for(const k of ['C','D'].sort((x,y)=>c.receipts[x].attempt-c.receipts[y].attempt)){
+  const r=c.receipts[k],e=add(tx,'div','panel');
+  add(e,'div','tag','Attempt '+r.attempt+' · '+labels[k]);
+  add(e,'h3','',(r.site?'Paragraph '+r.site:'KEEP')+' · '+r.raw_bytes+' bytes · '+r.elapsed_s.toFixed(2)+' seconds');
+  add(e,'pre','',r.answer);
+  const d=add(e,'details','');add(d,'summary','','Packet, response and ledger bindings');add(d,'pre','',pretty(r))
+ }
+ tabTo(tab)
+}
+db.cases.forEach((c,i)=>{
+ const b=button(el('cases'),c.title,()=>run(i));
+ add(b,'span','',c.name.slice(0,1).toUpperCase()+c.name.slice(1)+' · '+c.intent.function)
+});
+for(const k of 'ABCD')button(el('editions'),k+' · '+labels[k],()=>full(k)).dataset.ver=k;
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>tabTo(b.dataset.tab);
+el('ledger').textContent=pretty(db.total);
+el('paint').onchange=el('near').onchange=draw;
+el('forward').onclick=()=>{run((at+1)%db.cases.length);el('cases').scrollIntoView()};
+run(0);
+</script></body>
+</html>
