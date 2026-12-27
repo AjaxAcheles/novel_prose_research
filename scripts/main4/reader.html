@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>Folio · A private reading</title>
+<style>
+:root{color-scheme:light;--bg:#f5f2e9;--ink:#222d2b;--sub:#566660;--page:#fffef9;--accent:#225b4c;--tint:#e2ede5;--line:#d7d8cb;--highlight:#ffe3a4;--contrast:#fff;--serif:Charter,"Bitstream Charter","Iowan Old Style",Georgia,"DejaVu Serif",serif;--size:19px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+header,main,footer{width:min(1240px,94vw);margin:auto}
+header,footer,.bar,.row,.actions,.pills,.tabs,.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{padding:19px 0 14px;border-bottom:1px solid var(--line)}
+.logo{display:flex;font:italic bold 32px var(--serif);letter-spacing:-1.5px;align-items:center;gap:10px;color:var(--accent)}
+.logo svg{width:32px;height:34px}
+.push{margin-left:auto}
+button,.file,label.chip{border:1px solid var(--line);color:var(--ink);border-radius:8px;background:var(--page);font:inherit;cursor:pointer;padding:9px 14px;transition:background .1s}
+button:hover,.file:hover,.chip:hover{border-color:var(--accent);background:var(--tint)}
+button:focus-visible,.chip:has(:focus-visible),.file:has(:focus-visible),textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+.mini,header button,.file{font:500 14px system-ui;padding:9px 12px}
+button.main,.chip:has(:checked),.tabs .active{color:var(--contrast);background:var(--accent);border-color:var(--accent)}
+button.main{font-weight:600;padding:12px 19px}
+small,.sub,.note,footer{color:var(--sub);font-size:14px}
+.track{display:flex;gap:5px;flex:1}
+.track button{background:transparent;border:0;border-radius:4px;position:relative;padding:6px 0;flex:1;color:var(--sub);font-size:13px}
+.track button:after{display:block;content:"";height:4px;background:var(--line);margin-top:4px;border-radius:3px}
+.track button.done:after{background:var(--accent)}
+.track button.some:after{background:linear-gradient(90deg,var(--accent) 50%,var(--line) 50%)}
+.track button[aria-current="step"]{background:var(--tint);color:var(--accent);font-weight:800}
+.track button:hover{background:var(--tint)}
+nav{display:flex;gap:24px;margin:15px 0 24px;align-items:center}
+h1,h2,h3,p{margin:0}
+h1{font:normal clamp(26px,3.25vw,40px)/1.25 var(--serif);letter-spacing:-.8px;margin:5px 0}
+h2{font:normal 25px var(--serif)}
+.eyebrow{font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:1.8px}
+.top{justify-content:space-between;margin-bottom:21px}
+.spread{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.page,.form,.end,.help{background:var(--page);border:1px solid var(--line);border-radius:12px}
+.page{padding:clamp(20px,3.3vw,44px);box-shadow:0 3px 6px #17352f06}
+.page h2{display:flex;align-items:center;gap:16px;color:var(--accent);margin-bottom:22px;font-style:italic}
+.page h2:after{content:"";height:1px;background:var(--line);flex:1}
+.prose{font:var(--size)/1.66 var(--serif);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+mark{background:var(--highlight);color:var(--ink);box-decoration-break:clone;border-radius:2px}
+mark.space{outline:1px dotted var(--sub);position:relative}
+mark.space:before{content:"¶";font:italic 14px var(--serif);position:absolute;bottom:0;color:var(--accent)}
+::selection{background:#c4dcdc;color:#172a24}
+.form,.end{padding:clamp(18px,3vw,32px);margin:20px auto}
+.end{max-width:720px;margin:60px auto}
+.end p{margin:16px 0}
+.row{gap:20px;align-items:flex-start}
+.row>*{flex:1 1 270px}
+fieldset{min-width:0;padding:0;margin:0 0 17px;border:0}
+legend,.label{font-weight:600;margin:0 0 8px;padding:0}
+legend small{font-weight:400}
+.pills{gap:7px}
+label.chip{padding:8px 14px;font-size:15px;position:relative}
+.chip input,.file input,.sr{opacity:0;position:absolute;width:1px;height:1px}
+textarea{display:block;width:100%;border:1px solid var(--line);border-radius:7px;padding:12px;font:inherit;background:var(--bg);color:var(--ink);resize:vertical;min-height:72px}
+textarea::placeholder{color:var(--sub)}
+.help{padding:12px 18px;margin:12px 0;color:var(--sub);font-size:14px}
+details p{margin-top:10px}
+summary{cursor:pointer;font-weight:600}
+.actions{margin:20px 0 2px;justify-content:space-between}
+footer{justify-content:space-between;padding:15px 0 34px;border-top:1px solid var(--line);margin-top:23px}
+footer p{max-width:68ch}
+.warning{border:1px solid #cd8334;border-radius:8px;padding:10px 15px;margin:14px auto;background:var(--highlight)}
+[hidden]{display:none!important}
+#message:empty{display:none}
+#message{position:sticky;bottom:10px;background:var(--highlight);padding:12px 16px;z-index:2;border-radius:8px}
+.tabs{gap:4px}
+.tabs button{font-size:14px}
+.pairnote{margin:12px 0}
+.bar{margin:0 0 15px}
+.bar .note{max-width:75ch}
+@media(max-width:820px){.spread{grid-template-columns:minmax(0,1fr);gap:12px}header{gap:6px}header small{width:100%;order:3}.push{margin-left:0}.logo{margin-right:auto}.page{padding:20px}.page h2{margin-bottom:13px}nav{flex-wrap:wrap;gap:8px}.track{flex-basis:100%}.actions>*{width:100%}footer{gap:15px}.row{gap:0}}
+@media(max-width:480px){:root{--size:17px}body{font-size:15px}header button,.file{font-size:13px;padding:9px 8px}label.chip{font-size:14px;padding:8px 11px}.logo{font-size:24px}.logo svg{width:23px}.page{padding:17px}.pills{gap:6px}.actions{flex-direction:column-reverse}}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#16231f;--ink:#efeee5;--sub:#b5c8bf;--page:#1e2e29;--accent:#a5d5bf;--tint:#2c453b;--line:#41554d;--highlight:#694a24;--contrast:#172a20}}
+</style>
+<header>
+<div class="logo"><svg aria-hidden="true" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 30Q12 24 2 25V6Q12 5 17 11V30Q23 24 34 25V6Q24 5 17 11M21 21Q24 16 30 16M21 16Q25 11 30 11"/></svg>Folio</div>
+<small id="saved" role="status" class="push"></small>
+<label class="file">Import<input type="file" id="load" accept=".json,application/json"></label>
+<button id="download" class="main mini">Save ballot ↓</button>
+</header>
+<main>
+<div id="storageWarn" class="warning" hidden>Browser storage is unavailable. Save a ballot before closing the page. Your private notes stay in this tab.</div>
+<details class="help" id="guide"><summary>How to read &amp; pause</summary>
+<p>Allow about 25 minutes for ten pairs. Four more are optional. Read both passages as you would a book. Choose on the writing first. No need to hunt for changes. Locking a first impression reveals the draft and highlights the differences. You can then decide what you would allow. A tie means you can judge them equally. Use “Can’t tell” if you need more information.</p>
+<p>Click a number to move between pairs. Dark bars mean complete. You can leave a pair unfinished and return later. Use this file in the same browser to resume, or save and import a partial ballot. A saved ballot contains only your choices and any marked character positions. Your written notes stay in the browser and are never included. This page makes no network requests.</p>
+<p>Return the small JSON file only. Keep the reading sheet on this device. Browser privacy modes may erase saved progress after closing.</p></details>
+<nav aria-label="Reading progress" id="progress"></nav>
+<section id="stage"></section>
+<div id="message" role="alert"></div>
+</main>
+<footer><p>Private reading · Offline edition. Keep this file here. You can save a partial ballot at any time.</p><div class="tabs"><button id="smaller" aria-label="Decrease text size">A−</button><button id="larger" aria-label="Increase text size">A+</button></div></footer>
+<script id="deck" type="application/json">%%DECK%%</script>
+<script>
+"use strict";
+const D=JSON.parse(document.querySelector('#deck').textContent), items=D.items, count=items.filter(i=>!i.block).length;
+const $=s=>document.querySelector(s), el=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
+const getExtra=i=>JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(i.second),c=>c.charCodeAt(0))));
+const choices={preference:['A','B','No difference','Can’t tell'],confidence:['High','Medium','Low'],meaning:['Same meaning','Something changed','Unsure'],familiar:['No','Maybe','Yes'],attention:['Voice','Rhythm','Clarity','Feeling','Curiosity','What happened','Other','Nothing stood out'],effect:['Story break','Lost texture','Acceptable compression','Positive change','Neutral','Unsure'],extent:['One place','Beyond this line','Neither','Unsure'],polish:['Allow','Decline','Need context'],rewrite:['Allow','Decline','Need context'],choose:['Draft','First change','Smaller cut','No difference','Can’t tell']};
+const questions={preference:'Which belongs in the book?',confidence:'How confident are you?',meaning:'Did the meaning change?',familiar:'Have you seen this before?',attention:'What shaped your choice most?',effect:'How would you describe this change?',extent:'Where did you feel the effect?',polish:'Safe Line Polish',rewrite:'Contextual Scene Rewrite',choose:'With all three in view, which do you keep?'};
+const key='folio-'+D.edition;
+const start=()=>({version:1,edition:D.edition,answers:{}});
+let ball=start(), notes={}, pos=0, size=0, marking=true;
+function assert(x){if(!x)throw Error('Invalid response')}
+function fields(o,allowed){assert(o && Object.getPrototypeOf(o)===Object.prototype && Object.keys(o).every(k=>allowed.includes(k)))}
+function formOK(o,spec,complete=false){fields(o,Object.keys(spec));for(let k of Object.keys(spec)){if(complete||Object.hasOwn(o,k))assert(spec[k].includes(o[k]))}}
+function answerOK(a,i){
+ fields(a,['blind','spot','locked','review','extra','firstDone','done']);
+ for(const k of ['locked','firstDone','done'])if(k in a)assert(a[k]===true);
+ formOK(a.blind||{},D.blind,a.locked);
+ if('spot' in a){const s=a.spot;assert(Array.isArray(s)&&s.length===3&&['A','B'].includes(s[0])&&Number.isInteger(s[1])&&Number.isInteger(s[2])&&s[1]>=0&&s[1]<s[2]&&s[2]<=Array.from(i[s[0]]).length)}
+ if(!a.locked){assert(!('review' in a||'extra' in a||a.done||a.firstDone));return}
+ const reveal=getExtra(i),targets=i.block?['A','B']:['change'];
+ fields(a.review||{},targets);
+ for(const k of targets)formOK(a.review?.[k]||{},D.review,a.firstDone||a.done);
+ if(a.firstDone)assert(reveal.extra);
+ if('extra' in a||a.done&&reveal.extra){assert(a.firstDone);formOK(a.extra||{},D.extra,a.done)}
+}
+function same(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]))}
+function validate(b){fields(b,['version','edition','answers']);assert(b.edition===D.edition&&b.version===1);fields(b.answers,items.map(i=>i.id));for(const i of items)if(i.id in b.answers)answerOK(b.answers[i.id],i)}
+function persist(){
+ try{localStorage.setItem(key,JSON.stringify({ball,notes,pos,size}));$('#saved').textContent='Saved in this browser';$('#storageWarn').hidden=true}
+ catch{$('#storageWarn').hidden=false;$('#saved').textContent='This tab only'}
+}
+function notify(s){$('#message').textContent=s}
+function act(text,action,cls=''){let b=el('button',cls,text);b.type='button';b.onclick=action;return b}
+function go(v){pos=v;render();persist();window.scrollTo(0,0);const h=$('h1');if(h){h.tabIndex=-1;h.focus({preventScroll:true})}}
+function next(skip=false){
+ let begin=pos<count?0:count,end=pos<count?count:items.length,j=pos+1;
+ if(!skip)while(j<end&&ball.answers[items[j].id]?.done)j++;
+ if(j<end)go(j);else go(begin===0?-1:-2)
+}
+function progress(){
+ const nav=$('#progress');nav.replaceChildren();
+ const n=pos===-1||pos>=0&&pos<count?0:1,block=items.filter(i=>i.block===n);
+ const tally=block.filter(i=>ball.answers[i.id]?.done).length;
+ nav.append(el('strong','eyebrow',(n?'Optional':'Main')+' · '+tally+' of '+block.length+' read'));
+ let track=el('div','track');nav.append(track);
+ block.forEach((i,k)=>{let j=items.indexOf(i),a=ball.answers[i.id],b=act(String(k+1).padStart(2,'0'),()=>go(j),a?.done?'done':a?.locked||a?.blind?'some':'');b.setAttribute('aria-label','Pair '+(k+1)+(a?.done?', complete':a?', in progress':''));if(j===pos)b.setAttribute('aria-current','step');track.append(b)});
+ nav.append(act(n?'Main pairs':'Optional pairs',()=>go(n?0:count),'mini'))
+}
+function page(title,text,ranges=[],side){
+ let article=el('article','page'),p=el('div','prose');article.append(el('h2','',title),p);
+ const arr=Array.from(text);let start=0;
+ for(const [lo,hi] of ranges){
+  p.append(document.createTextNode(arr.slice(start,lo).join('')));
+  if(hi>lo){const str=arr.slice(lo,hi).join('');p.append(el('mark',str.trim()?'':'space',str))}
+  start=hi
+ }
+ p.append(document.createTextNode(arr.slice(start).join('')));
+ if(side){p.dataset.side=side;p.onmouseup=p.ontouchend=()=>setTimeout(capture,20)}
+ return article
+}
+function capture(){
+ const s=window.getSelection(),i=items[pos],a=ball.answers[i?.id];
+ if(!s||!s.rangeCount||s.isCollapsed||!i||a?.locked)return;
+ let r=s.getRangeAt(0),p=(r.startContainer.nodeType===1?r.startContainer:r.startContainer.parentElement).closest('[data-side]');
+ if(!p||!p.contains(r.endContainer))return;
+ const part=document.createRange();part.selectNodeContents(p);part.setEnd(r.startContainer,r.startOffset);
+ const lo=Array.from(part.toString()).length,hi=lo+Array.from(s.toString()).length;
+ if(hi<=lo||hi>Array.from(i[p.dataset.side]).length)return;
+ const ans=ball.answers[i.id]??={};ans.spot=[p.dataset.side,lo,hi];statusMark(ans);persist()
+}
+function statusMark(a){
+ let n=$('#place');if(!n)return;n.replaceChildren();
+ if(a.spot){n.append(el('span','sub','Passage '+a.spot[0]+' · spot marked '),act('Clear',()=>{delete a.spot;persist();statusMark(a)},'mini'))}
+ else n.textContent='Optional · Select a few words above to mark where your attention changed.'
+}
+function radios(o,k,spec,prefix,disabled=false){
+ let f=el('fieldset');f.disabled=disabled;f.append(el('legend','',questions[k]));const line=el('div','pills');f.append(line);
+ spec[k].forEach((v,j)=>{const l=el('label','chip'),x=el('input');x.type='radio';x.name=prefix+k;x.value=v;x.checked=o[k]===v;
+ x.onchange=()=>{o[k]=v;persist();notify('');progress()};l.append(x,document.createTextNode(choices[k][j]));line.append(l)});
+ return f
+}
+function ensure(o,spec){try{formOK(o,spec,true);return true}catch{notify('Choose an answer for each question. “Unsure” and “Can’t tell” are fine.');const f=[...document.querySelectorAll('fieldset')].find(f=>!f.querySelector(':checked'));f?.querySelector('input')?.focus();return false}}
+function row(...children){const r=el('div','row');r.append(...children);return r}
+function actions(b,back){const d=el('div','actions');d.append(back||act('Leave for later',()=>next(true)),b);return d}
+function showBlind(stage,i,a){
+ const sp=el('div','spread');sp.append(page('A',i.A,[],'A'),page('B',i.B,[],'B'));stage.append(sp);
+ const f=el('div','form');stage.append(f);let first=a.blind??={};
+ const q=k=>radios(first,k,D.blind,'');
+ f.append(row(q('preference'),q('confidence')),row(q('meaning'),q('familiar')),q('attention'));
+ let label=el('label','label','What happened, or where did your attention change?'),t=el('textarea');label.htmlFor=t.id='memo';t.rows=2;t.maxLength=1200;t.value=notes[i.id]||'';t.placeholder='A few words for yourself. This note never leaves your browser.';t.oninput=()=>{notes[i.id]=t.value;persist()};
+ const loc=el('div','note pairnote');loc.id='place';f.append(loc,label,t);statusMark(a);
+ f.append(actions(act('Lock first read & see changes →',()=>{if(!ensure(first,D.blind))return;if(!t.value.trim()&&first.preference!=='unable'){notify('Add a short private note, even a few words, before locking.');t.focus();return}a.locked=true;go(pos)},'main')))
+}
+function compare(stage,source,alt,diffs,label){
+ const s=el('div','spread');
+ s.append(page('Draft',source,marking?diffs.map(d=>d.slice(0,2)):[]),page(label,alt,marking?diffs.map(d=>d.slice(2)):[]));stage.append(s)
+}
+function permits(form,o,spec,prefix,done){
+ form.append(el('p','label','Would you authorize it?'),el('p','note pairnote','Line polish preserves compatible draft meaning. Scene rewrite may reshape details you consider incidental. Both protect established history, required events, voice and important uncertainty.'));
+ form.append(row(radios(o,'polish',spec,prefix,done),radios(o,'rewrite',spec,prefix,done)))
+}
+function showReview(stage,i,a){
+ const reveal=getExtra(i),targets=Object.keys(reveal.diffs),p=el('div','bar');
+ p.append(el('p','note','First read locked · '+choices.preference[D.blind.preference.indexOf(a.blind.preference)]+' · '+(i.block?'Both A and B differ from the draft. Assess each separately.':'The draft was '+(targets[0]==='B'?'A':'B')+'.')+' Shading marks differences. ¶ marks spacing.'),act(marking?'Hide marks':'Show marks',()=>{marking=!marking;render()},'mini'));stage.append(p);
+ if(notes[i.id]){let memo=el('details','help');memo.append(el('summary','','Your private note'),el('p','',notes[i.id]));stage.append(memo)}
+ const review=a.review??={};
+ for(const k of targets){
+  compare(stage,reveal.source,i[k],reveal.diffs[k],'Version '+k);
+  const f=el('div','form'),o=review[i.block?k:'change']??={};stage.append(f);
+  f.append(radios(o,'effect',D.review,k,a.firstDone||a.done),radios(o,'extent',D.review,k,a.firstDone||a.done));permits(f,o,D.review,k,a.firstDone||a.done)
+ }
+ if(reveal.extra&&a.firstDone){
+  const sec=el('div');sec.id='extra';stage.append(sec);
+  sec.append(el('h2','pairnote','One more possibility'));
+  compare(sec,reveal.source,reveal.extra,reveal.extraDiff,'Smaller cut');
+  const f=el('div','form');sec.append(f);const obj=a.extra??={};f.append(radios(obj,'choose',D.extra,'x',a.done));permits(f,obj,D.extra,'x',a.done)
+ }
+ const b=act(a.done?'Continue →':reveal.extra&&!a.firstDone?'Save & compare another option →':'Save & continue →',()=>{
+ if(a.done){next();return}
+ for(const k of targets)if(!ensure(review[i.block?k:"change"],D.review))return;
+ if(reveal.extra&&!a.firstDone){a.firstDone=true;go(pos);$('#extra').scrollIntoView();return}
+ if(reveal.extra&&!ensure(a.extra,D.extra))return;
+ a.done=true;next()
+ },'main');
+ stage.append(actions(b,a.done?el('span','sub','Saved · responses locked'):null))
+}
+function end(stage){
+ const main=pos===-1,idx=items.findIndex(i=>i.block===(main?0:1)&&!ball.answers[i.id]?.done);
+ const box=el('div','end');stage.append(box);
+ box.append(el('span','eyebrow',main?'Main reading':'Optional reading'),el('h1','',idx<0?'Thank you for reading.':'Take a break here.'),el('p','',idx<0?'Your choices are saved. Download the ballot and return only the JSON file.':'Some pairs are still open. Save a partial ballot now or finish them in your own time.'));
+ if(idx>=0)box.append(act('Return to first open pair',()=>go(idx)));
+ box.append(actions(act('Save ballot ↓',download,'main'),act(main?'Four optional pairs':'Back to main',()=>go(main?count:-1))))
+}
+function render(){
+ notify('');const stage=$('#stage');stage.replaceChildren();progress();
+ if(pos<0){end(stage);return}
+ const i=items[pos],a=ball.answers[i.id]??={};
+ const t=el('div','top'),h=el('div');t.append(h);stage.append(t);
+ h.append(el('div','eyebrow',(i.block?'Optional':'Pair')+' '+String(pos+1-(i.block?count:0)).padStart(2,'0')+'   /   '+(a.locked?'Second read':'First read')),el('h1','',a.locked?'What would you allow?':'Which would you keep reading?'),el('p','sub',a.locked?'Judge each change against the draft. Your first impression stands.':'Read at your own pace. There’s no need to look for differences.'));
+ if(a.locked)showReview(stage,i,a);else showBlind(stage,i,a)
+}
+function download(){
+ try{validate(ball);const blob=new Blob([JSON.stringify(ball,null,2)],{type:'application/json'});const u=URL.createObjectURL(blob);const l=el('a');l.href=u;l.download='folio-ballot.json';document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+ catch{notify('Unable to save. Keep this tab open.')}
+}
+$('#download').onclick=download;
+$('#load').onchange=async e=>{
+ try{const file=e.target.files[0];if(!file)return;assert(file.size<64000);const b=JSON.parse(await file.text());validate(b);
+ for(const [id,a] of Object.entries(ball.answers)){
+   const x=b.answers[id];if(!x)continue;
+   if(a.locked){assert(x.locked&&same(x.blind,a.blind)&&same(x.spot,a.spot));if(a.done||a.firstDone)assert(same(x.review,a.review)&&(!a.firstDone||x.firstDone));if(a.done)assert(x.done&&same(a.extra,x.extra))}
+ }
+ if(!confirm('Import these choices? Matching unfinished answers will be replaced. Your notes stay here.'))return;
+ Object.assign(ball.answers,b.answers);let j=items.findIndex(i=>!ball.answers[i.id]?.done);go(j<0?-2:j);notify('Imported. Private notes are kept only in the original browser.')
+ }catch{notify('Could not import. Use a ballot from this edition that preserves locked choices.')}finally{e.target.value=''}
+};
+function zoom(d){size=Math.min(28,Math.max(16,(size||parseInt(getComputedStyle(document.documentElement).getPropertyValue('--size')))+d));document.documentElement.style.setProperty('--size',size+'px');persist()}
+$('#larger').onclick=()=>zoom(1);$('#smaller').onclick=()=>zoom(-1);
+try{
+ const old=JSON.parse(localStorage.getItem(key));if(old){validate(old.ball);assert(Number.isInteger(old.pos)&&old.pos>=-2&&old.pos<items.length);ball=old.ball;notes=old.notes||{};pos=old.pos;size=old.size||0;if(size)zoom(0)}
+ else $('#saved').textContent='10 pairs · about 25 minutes'
+}catch{$('#storageWarn').hidden=false}
+render();
+</script>
+</html>
