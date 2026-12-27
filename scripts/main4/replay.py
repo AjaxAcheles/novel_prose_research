@@ -141,6 +141,7 @@ def verify():
         "O",
         "P",
         "VE-scoring",
+        "V-order-amendment",
         "X-diagnostics",
         "X-text",
         "X",
@@ -177,6 +178,7 @@ def verify():
     intake.execute(True)
     authority.execute(True)
     editorial.execute(True)
+    rehearsal.execute(True, original=True)
     rehearsal.execute(True)
     print("B, C, V, E, P, O, F, M and M2 reconstructed with no live operations.", flush=True)
     expression.execute(True)

@@ -41,6 +41,24 @@ class Semantics(unittest.TestCase):
                 self.assertEqual(sum(self.key[c["id"]]["hard"] for c in a), 2)
         self.assertFalse(set(f.projected(self.p)) & {"setting", "key", "order"})
 
+    def test_counterbalancing_preserves_all_assignments(self):
+        previous, key = v.schedules(original=True)
+        self.assertEqual(key, self.key)
+        for code, p in previous.items():
+            self.assertEqual(
+                {r["id"] for r in f.projected(p)["cases"]},
+                {r["id"] for r in f.projected(self.ps[code])["cases"]},
+            )
+        for details in v.position_audit(previous, key).values():
+            self.assertEqual(len(details["patterns"]), 2)
+        for details in v.position_audit(self.ps, key).values():
+            self.assertEqual(len(details["patterns"]), 6)
+            self.assertEqual(set(details["patterns"].values()), {2})
+            for pos in details["positions"]:
+                self.assertEqual(pos["hard"], 6)
+                self.assertEqual(set(pos["surround"].values()), {4})
+                self.assertEqual(set(pos["relation"].values()), {3})
+
     def test_oversize(self):
         self.r["cases"][0]["findings"][0]["reason"] = "a" * 141
         with self.assertRaises(ValueError):

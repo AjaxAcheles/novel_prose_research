@@ -1,5 +1,7 @@
 """V. The same four projections across roles. No network, no archival inputs."""
 
+from collections import Counter
+
 from scripts.main4 import forms as f
 from scripts.main4.alignment import QUESTIONS
 from scripts.main4.common import encode, require
@@ -31,7 +33,46 @@ INSTR = (
 )
 
 
-def schedules():
+# Counterbalanced before any live observations. Result of a finite assignment
+# on setting, condition and position only. No task answers enter the packets.
+BALANCED = (
+    (3, 2, 0, 1),
+    (1, 2, 3, 0),
+    (1, 0, 2, 3),
+    (2, 0, 3, 1),
+    (2, 3, 0, 1),
+    (0, 2, 1, 3),
+    (1, 0, 3, 2),
+    (3, 1, 2, 0),
+    (3, 1, 0, 2),
+    (2, 3, 1, 0),
+    (0, 3, 1, 2),
+    (0, 1, 2, 3),
+)
+
+
+def position_audit(batches, truth):
+    checks = {}
+    for role in ROLES:
+        matrix = [
+            [truth[c["id"]] for c in f.projected(batches[f"{role}-{j:02}"])["cases"]]
+            for j in range(1, 13)
+        ]
+        masks = Counter("".join("1" if t["hard"] else "0" for t in row) for row in matrix)
+        positions = []
+        for col in zip(*matrix, strict=True):
+            positions.append(
+                {
+                    "hard": sum(int(t["hard"]) for t in col),
+                    "relation": dict(Counter(t["relation"] for t in col)),
+                    "surround": dict(Counter(t["surround"] for t in col)),
+                }
+            )
+        checks[role] = {"patterns": dict(masks), "positions": positions}
+    return checks
+
+
+def schedules(*, original=False):
     panel, truth = cases()
     lookup = {(r["setting"] - 1, r["surround"], r["hard"]): k for k, r in truth.items()}
     batches = {}
@@ -45,7 +86,9 @@ def schedules():
                     ids.append(
                         lookup[setting, ("single", "surface", "semantic")[c // 2], bool(c % 2)]
                     )
-                shift = (j + half + role_id) % 4
+                if not original:
+                    ids = [ids[q] for q in BALANCED[2 * j + half]]
+                shift = (j + half + role_id) % 4 if original else role_id
                 ids = ids[shift:] + ids[:shift]
                 require(
                     len(set(truth[i]["setting"] for i in ids)) == 4
@@ -66,6 +109,21 @@ def schedules():
         require(
             len(items) == len(set(items)) == 48 and set(items) == set(panel), "Incomplete V arm"
         )
+    if not original:
+        for arm in position_audit(batches, truth).values():
+            require(
+                len(arm["patterns"]) == 6 and set(arm["patterns"].values()) == {2},
+                "Ordered label cue",
+            )
+            require(
+                all(
+                    p["hard"] == 6
+                    and set(p["relation"].values()) == {3}
+                    and set(p["surround"].values()) == {4}
+                    for p in arm["positions"]
+                ),
+                "Position confound",
+            )
     return batches, truth
 
 

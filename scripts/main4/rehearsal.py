@@ -194,11 +194,11 @@ def isolation(p, role):
     require(len(p["prompt"].encode()) <= 100000, "Oversized packet")
 
 
-def execute(verify=False):
+def execute(verify=False, *, original=False):
     offline()
     route = f.route_contract()
     public, vkey = v.cases()
-    vig, truth = v.schedules()
+    vig, truth = v.schedules(original=original)
     require(vkey == truth, "Key inconsistency")
     schemas = {k: v.FORM for k in v.ROLES} | {"writer": e.WRITER, "read": e.READ, "check": e.CHECK}
     requests = {}
@@ -233,6 +233,8 @@ def execute(verify=False):
             f.parse(p["schema"], fixture, 50000)
         static = role in (*v.ROLES, "writer")
         base = "controlled/packets" if static else "checks/dummy-derived"
+        if role in v.ROLES and not original:
+            base = "controlled/packets-v2"
         path = base + "/" + uid + ".json"
         freeze(path, p, verify=verify)
         f.require_registered(json.loads(local(RUN, path).read_bytes()), p)
@@ -266,7 +268,7 @@ def execute(verify=False):
     freeze("controlled/scorer/v-key.json", truth, verify=verify)
     freeze("controlled/forms.json", schemas, verify=verify)
     freeze(
-        "controlled/plan.json",
+        "controlled/plan.json" if original else "controlled/plan-v2.json",
         {
             "mode": "dry-run only",
             "static": 60,
@@ -292,7 +294,19 @@ def execute(verify=False):
             r: max(x["prompt_bytes"] for x in history.values() if x["role"] == r) for r in byrole
         },
     }
-    freeze("checks/rehearsal.json", outcome, verify=verify)
+    if not original:
+        previous, _ = v.schedules(original=True)
+        freeze(
+            "checks/V-position.json",
+            {
+                "original": v.position_audit(previous, truth),
+                "revised": v.position_audit(vig, truth),
+            },
+            verify=verify,
+        )
+    freeze(
+        "checks/rehearsal.json" if original else "checks/rehearsal-v2.json", outcome, verify=verify
+    )
     return outcome
 
 
