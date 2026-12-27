@@ -17,10 +17,10 @@ class Trial:
     def __init__(self, *, simulated_cap=0):
         require(type(simulated_cap) is int and 0 <= simulated_cap <= 24, "Paper ceiling")
         check()
-        plan = data("grant/proposal.json")
+        plan = data(embedding.PROPOSAL)
         self.order = []
         roster = {}
-        forms = embedding.designs()
+        forms = embedding.designs(enrollment=True)
         for task in plan["templates"]:
             packet = data(task["file"])
             i = len(self.order)

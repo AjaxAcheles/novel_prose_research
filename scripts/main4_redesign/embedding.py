@@ -1,5 +1,7 @@
 """Exact, newly invented setting bindings. No archive, reader or writer client."""
 
+from dataclasses import replace
+
 from scripts.main4 import forms as f
 from scripts.main4_redesign import judgment as j
 from scripts.main4_redesign.codec import transaction, undo, units, unrestricted
@@ -96,8 +98,31 @@ def frame(card):
     return source, variants
 
 
-def contexts():
-    return {c.code: (c, *frame(c)) for c in PAIRS if c.code in LIMITED}
+# The original short demonstrations and placement tests retain their exact
+# wording. Only the prospective role comparison uses this narrower ablation.
+PROPOSAL = "grant/proposal-v2.json"
+CAUSE = "That was why "
+
+
+def enrolled():
+    choices = []
+    for c in PAIRS:
+        if c.code not in LIMITED:
+            continue
+        if c.code == "03":
+            small = "The second sheet crashed down. That was why I didn't hear his first warning."
+            require(
+                small.replace(CAUSE, "") == c.licensed and small.count(CAUSE) == 1,
+                "Not a pure cause ablation",
+            )
+            c = replace(c, small=small, expression=CAUSE)
+        choices.append(c)
+    return tuple(choices)
+
+
+def contexts(*, enrollment=False):
+    cards = enrolled() if enrollment else PAIRS
+    return {c.code: (c, *frame(c)) for c in cards if c.code in LIMITED}
 
 
 def configuration(card, source):
@@ -156,8 +181,8 @@ def apply_offer(source, site, raw):
     return proposal
 
 
-def designs():
-    cases = contexts()
+def designs(*, enrollment=False):
+    cases = contexts(enrollment=enrollment)
     rows = {}
     for n, sid in enumerate(ORDER):
         card, source, versions = cases[sid]
@@ -204,16 +229,17 @@ def designs():
     return rows
 
 
-def execute(verify=False):
+def prepare(verify, *, enrollment):
     check()
-    all_cases = contexts()
-    schedule = designs()
+    all_cases = contexts(enrollment=enrollment)
+    schedule = designs(enrollment=enrollment)
     tasks = []
     exposures = []
     for sid in ORDER:
         c, s, versions = all_cases[sid]
         for v in ("D", "A", "C", "B"):
-            freeze(f"context/embedded/{sid}-{v}.txt", versions[v] + "\n", verify)
+            filename = "03-C2" if enrollment and (sid, v) == ("03", "C") else f"{sid}-{v}"
+            freeze(f"context/embedded/{filename}.txt", versions[v] + "\n", verify)
         freeze(f"context/embedded/{sid}-prefix.txt", s.context + "\n", verify)
         frozen = [writer_offer(c, s, v) for v in (False, True)]
         require(f.projected(frozen[0]) == f.projected(frozen[1]), "Evidence inequity")
@@ -254,7 +280,7 @@ def execute(verify=False):
         )
     require(len({p["packet_digest"] for p in tasks}) == len(tasks) == 24, "Coverage or collision")
     result = {
-        "version": "P2-embedded.1",
+        "version": "P2-embedded.2" if enrollment else "P2-embedded.1",
         "authorization": 0,
         "proposed_attempts": 24,
         "active": False,
@@ -265,8 +291,40 @@ def execute(verify=False):
         "templates": tasks,
         "sources": exposures,
     }
-    freeze("grant/proposal.json", result, verify)
+    freeze(PROPOSAL if enrollment else "grant/proposal.json", result, verify)
     return result
+
+
+def execute(verify=False):
+    previous = prepare(verify, enrollment=False)
+    current = prepare(verify, enrollment=True)
+    changed = [
+        new["position"]
+        for old, new in zip(previous["templates"], current["templates"], strict=True)
+        if old != new
+    ]
+    require(changed == [22, 23, 24], "Unexpected role changes")
+    for old, new in zip(previous["sources"], current["sources"], strict=True):
+        if old["id"] != "03":
+            require(old == new, "Different assignment")
+        else:
+            require(
+                old["candidate"] == new["candidate"] and old["stricter"] != new["stricter"],
+                "Unexpected changed text",
+            )
+    freeze(
+        "grant/revision.json",
+        {
+            "superseded": "grant/proposal.json",
+            "current": PROPOSAL,
+            "changed_positions": changed,
+            "same_settings": 6,
+            "attempts_authorized": 0,
+            "only_removed_text": CAUSE,
+        },
+        verify,
+    )
+    return current
 
 
 if __name__ == "__main__":

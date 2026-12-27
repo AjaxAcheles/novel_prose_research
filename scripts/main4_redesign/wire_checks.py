@@ -146,9 +146,9 @@ def fixtures():
         raw = vr.responses(packet, name.split("-")[0], keys, refs, "oracle")
         samples.append((f"verifier/packets/{name}.json", raw))
     inbox = grant.mock_inputs("B")
-    for entry in data("grant/proposal.json")["templates"]:
+    for entry in data(embedding.PROPOSAL)["templates"]:
         samples.append((entry["file"], inbox[entry["packet_digest"]][0]))
-    for code, (card, s, versions) in embedding.contexts().items():
+    for code, (card, s, versions) in embedding.contexts(enrollment=True).items():
         for tag, phrase in (("strict", card.small), ("offered", card.licensed)):
             samples.append((f"permissions/offers/{code}-{tag}.json", encode({"text": phrase})))
     records = []
@@ -170,7 +170,7 @@ def execute(verify=False):
     check()
     report = comparisons()
     freeze("reading/full-path.json", report, verify)
-    freeze("checks/synthetic-forms.json", fixtures(), verify)
+    freeze("checks/synthetic-forms-v2.json", fixtures(), verify)
     return report
 
 

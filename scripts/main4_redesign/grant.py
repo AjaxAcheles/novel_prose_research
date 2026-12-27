@@ -81,7 +81,9 @@ def decision(records):
 def one(sid, scene, seed, body):
     c, s, texts = scene
     versions = {k: texts[k] for k in ("D", "B", "C")}
-    require(sid == c.code and c in p.PAIRS and (s, texts) == p.frame(c), "Unregistered exercise")
+    require(
+        sid == c.code and c in p.enrolled() and (s, texts) == p.frame(c), "Unregistered exercise"
+    )
     specific = j.Contrast(s.token(), "item1", s.targets[0], c.small, c.licensed)
     out = j.deliver(
         s,
@@ -118,8 +120,8 @@ def one(sid, scene, seed, body):
 
 
 def score(inbox):
-    assignments = p.designs()
-    cases = p.contexts()
+    assignments = p.designs(enrollment=True)
+    cases = p.contexts(enrollment=True)
     require(
         set(inbox) <= {j.token(item) for row in assignments.values() for item in row["packets"]},
         "Unexpected form",
@@ -130,8 +132,8 @@ def score(inbox):
 
 def mock_inputs(style):
     body = {}
-    designs = p.designs()
-    for n, (sid, (c, s, v)) in enumerate(p.contexts().items()):
+    designs = p.designs(enrollment=True)
+    for n, (sid, (c, s, v)) in enumerate(p.contexts(enrollment=True).items()):
         seed = designs[sid]["seed"]
         for k, quote in (("B", c.licensed), ("C", c.small)):
             state = c.status if k == "B" and style != "unused" else "rephrased"
@@ -188,7 +190,7 @@ def maximum_remaining(outcomes):
 
 def execute(verify=False):
     check()
-    design = data("grant/proposal.json")
+    design = data(p.PROPOSAL)
     expected = [r["packet_digest"] for r in design["templates"]]
     require(
         len(expected) == len(set(expected)) == 24 and design["authorization"] == 0,

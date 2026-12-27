@@ -24,6 +24,7 @@ def exclusions():
         values.update([s["prefix"], s["draft"], c, x])
     for _, s, versions in embedding.contexts().values():
         values.update([s.context, *versions.values()])
+    values.add(embedding.contexts(enrollment=True)["03"][2]["C"])
     return {sha(t + sep) for sep in ("", "\n") for t in values}
 
 
@@ -251,7 +252,7 @@ def execute(verify=False):
     forbidden = exclusions()
     preflight = screen([], {}, "2026-12-27", forbidden)
     freeze("context/intake.json", preflight, verify)
-    freeze("context/metadata-fixtures.json", exercise(), verify)
+    freeze("context/metadata-fixtures-v2.json", exercise(), verify)
     return preflight
 
 

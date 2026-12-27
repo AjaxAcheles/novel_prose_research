@@ -308,3 +308,31 @@ class Budget(TestCase):
         self.assertTrue(trial.mock.stop)
         with self.assertRaises(ValueError):
             dryrun.Trial(simulated_cap=25)
+
+
+@skipUnless((RUN / "grant/proposal-v2.json").is_file(), "Local research bundle only")
+class RevisionIsolation(TestCase):
+    def test_no_recipient_added_and_no_mixing(self):
+        original = embedding.contexts()
+        revised = embedding.contexts(enrollment=True)
+        self.assertEqual(set(original), set(revised))
+        self.assertEqual([sid for sid in original if original[sid] != revised[sid]], ["03"])
+        card, s, v = revised["03"]
+        self.assertEqual(v["C"].replace("That was why ", ""), v["B"])
+        self.assertEqual(v["C"].count("That was why "), 1)
+        self.assertNotIn("warning to me", v["C"])
+        old = embedding.designs()
+        current = embedding.designs(enrollment=True)
+        changes = [
+            (sid, i)
+            for sid in old
+            for i, (a, b) in enumerate(
+                zip(old[sid]["packets"], current[sid]["packets"], strict=True)
+            )
+            if a != b
+        ]
+        self.assertEqual(changes, [("03", 1), ("03", 2), ("03", 3)])
+        with self.assertRaises(ValueError):
+            grant.score({j.token(old["03"]["packets"][1]): (None, None)})
+        with self.assertRaises(ValueError):
+            grant.one("03", original["03"], old["03"]["seed"], {})
