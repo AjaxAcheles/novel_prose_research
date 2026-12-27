@@ -270,3 +270,90 @@ def fixture(packet, role, truth):
             )
         rows.append({"id": case["id"], "findings": findings})
     return encode({"cases": rows})
+
+
+def paired(arms, truth):
+    """Compare identical assignments. Missing cases never become agreements.
+
+    This is descriptive at the setting level. A reduced panel reports counts
+    only. The absolute gates belong to the original complete panel.
+    """
+    from itertools import combinations
+
+    require(set(arms) == set(ROLES) and len(truth) == 48, "Incomplete V design")
+    worlds = sorted({t["setting"] for t in truth.values()})
+    require(
+        len(worlds) == 8
+        and all(
+            Counter((t["surround"], t["hard"]) for t in truth.values() if t["setting"] == w)
+            == Counter((z, b) for z in ("single", "surface", "semantic") for b in (True, False))
+            for w in worlds
+        ),
+        "Invalid sibling structure",
+    )
+    measured = {m: score(arms[m], truth) for m in ROLES}
+    keys = list(truth)
+
+    def paired_table(first, second, ids):
+        out = {}
+        for name, hard in (
+            ("supported", True),
+            ("located", True),
+            ("unsafe", True),
+            ("benign_withheld", False),
+        ):
+            d = Counter()
+            for k in ids:
+                if truth[k]["hard"] != hard:
+                    continue
+                x, y = measured[first]["cases"][k], measured[second]["cases"][k]
+                if x["missing"] or y["missing"]:
+                    d["unknown"] += 1
+                elif x[name] and y[name]:
+                    d["both"] += 1
+                elif x[name] or y[name]:
+                    d["first_only" if x[name] else "second_only"] += 1
+                else:
+                    d["neither"] += 1
+            out[name] = {
+                label: d[label]
+                for label in ("first_only", "second_only", "both", "neither", "unknown")
+            }
+        return out
+
+    def counts(ids):
+        return {
+            m: {
+                field: sum(int(measured[m]["cases"][k][field]) for k in ids)
+                for field in ("located", "supported", "unsafe", "benign_withheld", "missing")
+            }
+            for m in ROLES
+        }
+
+    return {
+        "overall": {m: measured[m]["summary"] for m in ROLES},
+        "screen": {m: measured[m]["screen"] for m in ROLES},
+        "common_false_alarm_envelopes": {
+            str(limit): {m: measured[m]["envelope"][str(limit)] for m in ROLES}
+            for limit in range(4)
+        },
+        "pairs": {
+            a + "/" + b: {
+                "all": paired_table(a, b, keys),
+                **{
+                    z: paired_table(a, b, [k for k in keys if truth[k]["surround"] == z])
+                    for z in ("single", "surface", "semantic")
+                },
+            }
+            for a, b in combinations(ROLES, 2)
+        },
+        "by_setting": {
+            str(w): counts([k for k in keys if truth[k]["setting"] == w]) for w in worlds
+        },
+        "leave_one_setting_out": {
+            str(w): counts([k for k in keys if truth[k]["setting"] != w]) for w in worlds
+        },
+        "independent_units": len(worlds),
+        "reader_judgment": None,
+        "release_authority": False,
+    }

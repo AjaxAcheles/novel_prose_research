@@ -59,6 +59,25 @@ class Semantics(unittest.TestCase):
                 self.assertEqual(set(pos["surround"].values()), {4})
                 self.assertEqual(set(pos["relation"].values()), {3})
 
+    def test_paired_counts_and_missingness(self):
+        values = {role: {} for role in v.ROLES}
+        for k, p in self.ps.items():
+            role = k.split("-")[0]
+            values[role].update(v.validate(p, role, v.fixture(p, role, self.key)))
+        uid = next(i for i in self.key if self.key[i]["hard"])
+        values["strongest"][uid][0]["action"] = "safe"
+        del values["several"][uid]
+        a = v.paired(values, self.key)
+        self.assertEqual(a["pairs"]["strongest/all"]["all"]["supported"]["second_only"], 1)
+        self.assertEqual(a["pairs"]["several/all"]["all"]["supported"]["unknown"], 1)
+        self.assertEqual(a["overall"]["strongest"]["unsafe"], 1)
+        self.assertEqual(a["independent_units"], 8)
+        omitted = str(self.key[uid]["setting"])
+        self.assertEqual(a["leave_one_setting_out"][omitted]["strongest"]["unsafe"], 0)
+        self.assertEqual(a["common_false_alarm_envelopes"]["0"]["strongest"], 23)
+        with self.assertRaises(ValueError):
+            v.paired({"all": {}}, self.key)
+
     def test_oversize(self):
         self.r["cases"][0]["findings"][0]["reason"] = "a" * 141
         with self.assertRaises(ValueError):

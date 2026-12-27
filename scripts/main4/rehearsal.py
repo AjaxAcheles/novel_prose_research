@@ -254,6 +254,16 @@ def execute(verify=False, *, original=False):
         all(x["screen"] and not x["release_authority"] for x in test.values()),
         "Dummy positives failed",
     )
+    paired = v.paired(vs, truth)
+    require(
+        all(summary["all"]["supported"]["both"] == 24 for summary in paired["pairs"].values())
+        and all(
+            x["supported"] == 21
+            for row in paired["leave_one_setting_out"].values()
+            for x in row.values()
+        ),
+        "Setting arithmetic drift",
+    )
     # Verify the ranked simulation with the exact exhaustive dummy outputs.
     plans = json.loads(local(RUN, "verification/regions.json").read_bytes())
     for k in (1, 3):

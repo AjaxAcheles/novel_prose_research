@@ -85,6 +85,7 @@ def verify():
         forms,
         illustrate,
         intake,
+        measurement,
         mechanism,
         rehearsal,
         scope_challenge,
@@ -126,6 +127,9 @@ def verify():
         "Confirmation status changed",
     )
     for manifest in (
+        "measurement",
+        "measurement-code",
+        "measurement-negative",
         "initial",
         "B-VE",
         "B0",
@@ -183,6 +187,7 @@ def verify():
     print("B, C, V, E, P, O, F, M and M2 reconstructed with no live operations.", flush=True)
     expression.execute(True)
     illustrate.render(True)
+    measurement.execute(True)
     compatibility.execute(True)
     data = json.loads(local(RUN, "timing/host.json").read_bytes())
     timing.validate(data)
