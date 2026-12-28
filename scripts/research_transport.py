@@ -25,8 +25,14 @@ class Pause(Exception):
 
 
 class Transport:
+    # Only the separately bound A1 transport can put an isolated Sol attempt
+    # in the writer ledger. No selection via ordinary model names or CLI flags.
+    attributed = False
+
     def __init__(self, root, contract, deadline, simulator=None):
         from scripts.research_v3 import authority
+        if ("review_profile" in contract) != self.attributed:
+            raise ValueError("Wrong transport for review profile")
         self.authority = authority(root, contract)
         self.root, self.config, self.deadline, self.simulator = root, contract, deadline, simulator
         if contract["offline"] != (simulator is not None):
@@ -41,7 +47,9 @@ class Transport:
         self.daily_folder = local(self.authority, "_daily_local" if self.ollama else "_daily")
         if contract.get("study") in ("rd-v3", "rd-v4") and (simulator or not self.ollama):
             raise ValueError("Only local loopback allowed")
-        self.credential = None if simulator or self.ollama else os.environ.pop("NVIDIA_API_KEY", None)
+        self.credential = None if simulator or self.ollama or self.attributed else os.environ.pop("NVIDIA_API_KEY", None)
+        if self.attributed:
+            self.daily_folder = local(self.authority, "_daily_sol")
 
     def usage(self):
         p = self.ledger.root / "reservations.json"
@@ -109,7 +117,7 @@ class Transport:
         def send(dispatch):
             self.check()
             self.publish()
-            if resource == "writer":
+            if resource == "writer" and not self.attributed:
                 dispatched = False
 
                 def mark():
@@ -179,6 +187,8 @@ class Transport:
             self.check()
             if self.config.get("study") in ("rd-v3", "rd-v4"):
                 self.reserve_study(digest([self.config["campaign"],slot]), resource)
+            if resource == "writer":
+                self.reserve_day(digest([self.config["campaign"], slot]))
             dispatch()
             if self.simulator:
                 return self.simulator(stage, payload, settings)
@@ -205,7 +215,7 @@ class Transport:
             if self.simulator:
                 return True
             proof = read_json(audit)
-            if resource == "writer":
+            if resource == "writer" and not self.attributed:
                 if self.ollama:
                     from scripts.research_ollama import valid
                     return valid(self.ollama, proof, model, payload, settings, text)
@@ -220,6 +230,7 @@ class Transport:
                 proof["returncode"] == 0
                 and proof["answer"] == text
                 and proof["channel"] + "/" + proof["model"] == JUDGE
+                and (not self.attributed or proof.get("reasoning_effort") == "medium")
             )
 
         try:
@@ -261,7 +272,7 @@ class Transport:
             or index not in range(recipe["calls"])
         ):
             raise ValueError("Writer scope")
-        if not self.simulator and not self.ollama:
+        if not self.simulator and not self.ollama and not self.attributed:
             path = local(self.authority, "writer-holds.json")
             if path.exists() and recipe["writer"] in read_json(path):
                 raise Pause("unavailable")
@@ -269,7 +280,8 @@ class Transport:
             "writer",
             "prose-" + digest(task),
             recipe["writer"],
-            {"temperature": recipe["temperature"], "words": words, "recipe": digest(recipe)},
+            {"reasoning_effort": "medium", "words": words, "recipe": digest(recipe)}
+            if self.attributed else {"temperature": recipe["temperature"], "words": words, "recipe": digest(recipe)},
             prompt,
             index,
         )

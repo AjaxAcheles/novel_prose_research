@@ -59,6 +59,25 @@ def registry(adapter):
     return adapter._scenes, panels["exploration"], panels["confirmation"]
 
 
+def code_digest():
+    code = Path(__file__).parent
+    files = [
+        *code.glob("research*.py"),
+        *code.glob("provisional_seed/*.py"),
+        *(
+            code / name
+            for name in (
+                "writer_providers.py",
+                "sealed_exclusion.py",
+                "prose_experience.py",
+                "evolution.py",
+                "matched_fixtures.json",
+            )
+        ),
+    ]
+    return digest({str(p.relative_to(code)): p.read_text() for p in files})
+
+
 def config(args, dev):
     caps = dict(writer=args.max_writer_calls, judge=args.max_judge_calls, research=args.max_proposer_calls)
     tag = getattr(args, "local_ollama_model", None)
@@ -81,21 +100,6 @@ def config(args, dev):
         raise ValueError(
             "Require campaign ID, explicit positive run/day/wall caps, valid writers and screen size"
         )
-    code = Path(__file__).parent
-    files = [
-        *code.glob("research*.py"),
-        *code.glob("provisional_seed/*.py"),
-        *(
-            code / name
-            for name in (
-                "writer_providers.py",
-                "sealed_exclusion.py",
-                "prose_experience.py",
-                "evolution.py",
-                "matched_fixtures.json",
-            )
-        ),
-    ]
     return dict(
         version=VERSION,
         rubric=story.STORY_RUBRIC,
@@ -123,7 +127,7 @@ def config(args, dev):
         first=args.first_lever or "auto",
         interval=args.interval_seconds,
         index=PIN,
-        code=digest({str(p.relative_to(code)): p.read_text() for p in files}),
+        code=code_digest(),
         heldout="unavailable",
         promotion=False,
     )
@@ -161,6 +165,13 @@ def reflect(bus, index, folder, store, history, plan, action, reason):
 Treat skipped and uncertain as unjudged. Do not attribute bundled effects. Return a JSON array of
 {component,cue,lesson,confidence (high/medium/low),verdict (helped/hurt/no observed effect/confounded),
 citations (list of exact evidence IDs)}. Generic lessons only, no source text or names.\n"""
+    if getattr(bus, "attributed", False) is True:
+        prompt += (
+            "These are exploratory AI readings. Wins compare to the draft. Direct gains also "
+            "beat the active editor on the same input. Separate deliberate KEEP from copying, "
+            "invalid replies, filter decisions and lack of opportunity. Unknowns are unmeasured. "
+            "Recommend a specific falsifiable adjustment, or describe the missing evidence.\n"
+        )
     if getattr(bus, "config", {}).get("watch"):
         prompt += (
             "No fresh confirmation. Distinguish complete exact echoes, malformed envelopes, rejected "
@@ -199,6 +210,11 @@ def run(bus, index, scenes, explore, reserve, started):
     root = bus.root
     store = local(root, "memory")
     cfg = bus.config
+    attributed = getattr(bus, "attributed", False) is True
+    if attributed:
+        from scripts import research_a1_review as review
+        if reserve or cfg.get("review_profile") != review.VERSION:
+            raise ValueError("Attributed review is exploration only")
     bounded = cfg.get("study") == rd4.STUDY
     watch = cfg.get("watch")
     shared = local(root.parent, "_offline_procedures" if bus.simulator else "_procedures")
@@ -207,9 +223,9 @@ def run(bus, index, scenes, explore, reserve, started):
     if cfg.get("sprint"):
         if reserve or bus.simulator or cfg["sprint"]!="codex-sprint-01":
             raise ValueError("Isolated exploration only")
-    else:
+    elif not attributed:
         evidence.seed(shared, index)
-    if cfg["version"] == v3.VERSION and not cfg.get("sprint"):
+    if cfg["version"] == v3.VERSION and not cfg.get("sprint") and not attributed:
         v3.import_lessons(shared, index)
         if cfg.get("study") or watch:
             rd3.import_verified(shared,index)
@@ -234,7 +250,7 @@ def run(bus, index, scenes, explore, reserve, started):
     def publish():
         records = memory._read_records(store)
         exposed = local(global_store, "exposure.json")
-        used = read_json(exposed) if exposed.exists() else {}
+        used = read_json(exposed) if not attributed and exposed.exists() else {}
         free = sum(t not in used for t in reserve)
         mode = "confirmation_enabled" if free >= 2 or status.get("confirming") else "exploration_mode"
         write_json(
@@ -303,7 +319,7 @@ def run(bus, index, scenes, explore, reserve, started):
         status["confirming"] = confirm
         tasks = sample["tasks"]
         expected = explore[(n-1)*cfg["size"]:n*cfg["size"]]
-        if bounded and (tasks != expected or confirm or reserve):
+        if (bounded or attributed) and (tasks != expected or confirm or reserve):
             raise ValueError("Unapproved exploration pair")
         eligible = reserve if confirm else explore
         if confirm:
@@ -320,7 +336,7 @@ def run(bus, index, scenes, explore, reserve, started):
             if cfg.get("pilot") and n>1:
                 last=memory._read_records(store)[-1:]
                 recent=memory.retrieve(store,family,records=last)+recent
-            carried = evidence.retrieve(shared, index, family)
+            carried = [] if attributed else evidence.retrieve(shared, index, family)
             if watch:
                 recent = continuous.recent(shared, index, family)
             return index.check(list({l["hash"]: l for l in recent + carried}.values()))
@@ -330,6 +346,10 @@ def run(bus, index, scenes, explore, reserve, started):
             bus.previews = {}
 
         def design():
+            if attributed and bus.frozen:
+                frozen = bus.frozen
+                return dict(arms=frozen["arms"], plan=dict(lever=frozen["lever"], source=frozen["receipt"]),
+                            lessons=[], parent=digest(state), panel=digest(sample))
             # Another campaign can publish while a proposal is waiting on quota.
             lessons = index.check(freeze(folder / "lessons.json", read_lessons))
             if confirm:
@@ -367,12 +387,14 @@ def run(bus, index, scenes, explore, reserve, started):
         if bounded:
             rd4.validate_snapshot(snapshot, tasks, expected, scenes)
         arms, plan = snapshot["arms"], snapshot["plan"]
+        if attributed:
+            bus.check_pair(arms, state["active"]["editor"])
         if watch:
             from scripts.research_contracts import check_program
             if not all(check_program(bus,recipe) for recipe in arms.values()):
                 raise Pause("no_applicable_program")
         status.update(action="screen", lever=plan["lever"])
-        status["temperature"] = [arms[a]["temperature"] for a in ("base", "challenger")]
+        status["temperature"] = None if attributed else [arms[a]["temperature"] for a in ("base", "challenger")]
         status["calls"] = [arms[a]["calls"] for a in ("base", "challenger")]
         publish()
         rows, history, controls = {}, [], {}
@@ -380,8 +402,11 @@ def run(bus, index, scenes, explore, reserve, started):
 
         def screen(a):
             controls[a] = editor.control_check(scenes[control])
-            rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress)
+            extra = {"baseline": rows["base"]} if attributed and a == "challenger" else {}
+            rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress, **extra)
             summary = branches.summarize(watch["sequence"] if watch else n, a, rows[a])
+            if attributed:
+                review.summarize(summary, rows[a])
             if watch:
                 continuous.diagnostics(summary, rows[a])
             if bounded or watch:
@@ -402,9 +427,9 @@ def run(bus, index, scenes, explore, reserve, started):
                     raise Pause("degeneration")
             history.append(summary)
 
-        for a in arms:
+        for a in (("base", "challenger") if attributed else arms):
             screen(a)
-        if not confirm:
+        if not confirm and not attributed:
             bus.arm = "design"
             merged = freeze(folder / "composition.json", lambda: branches.compose(bus, index, arms, history))
             if (
@@ -420,6 +445,11 @@ def run(bus, index, scenes, explore, reserve, started):
             new, action, reason, results = rd4.advance(state, arms, rows, plan, history)
             status["plateau"] = new["plateau"]
             status["shortlist"] = len(new["shortlist"])
+        elif attributed and bus.frozen:
+            new, action, reason = state, "keep", "challenge_complete"
+            results = {"challenger": review.transfer(review.matched(rows, history), tasks, rows["challenger"])}
+        elif attributed:
+            new, action, reason, results = branches.advance(state, arms, rows, plan, history, attributed=True)
         else:
             view = continuous.selection(rows) if watch else rows
             new, action, reason, results = branches.advance(state, arms, view, plan, history, confirm)
@@ -432,7 +462,10 @@ def run(bus, index, scenes, explore, reserve, started):
             }
             for a, recipe in arms.items()
         }
-        record = reflect(bus, index, folder, store, history, plan | dict(changes=changes), action, reason)
+        if attributed and bus.frozen:
+            record = memory._store_record(store, memory._record(folder, [], []))
+        else:
+            record = reflect(bus, index, folder, store, history, plan | dict(changes=changes), action, reason)
         status.update(action=action, experience_delta=len(record["lessons"]), confirming=False)
         report = dict(
             round=n,
@@ -458,7 +491,8 @@ def run(bus, index, scenes, explore, reserve, started):
             if disk:
                 raise ValueError("Duplicate round")
             disk.update(report, receipt=digest(report))
-        evidence.remember(shared, index, record, report)
+        if not attributed:
+            evidence.remember(shared, index, record, report)
         publish()
         return new
 
@@ -477,7 +511,8 @@ def run(bus, index, scenes, explore, reserve, started):
                 saved_records = memory._read_records(store)
                 if len(saved_records) < n or digest(saved_records[n - 1]) != report["memory"]:
                     raise ValueError("Changed checkpoint experience")
-                evidence.remember(shared, index, saved_records[n - 1], report)
+                if not attributed:
+                    evidence.remember(shared, index, saved_records[n - 1], report)
                 state = report["next"]
                 status.update(
                     round=n,
@@ -491,7 +526,8 @@ def run(bus, index, scenes, explore, reserve, started):
                 )
             else:
                 if (
-                    any(bus.usage().get(k, 0) >= cap for k, cap in cfg["caps"].items())
+                    any(bus.usage().get(k, 0) >= cap for k, cap in cfg["caps"].items()
+                        if not (attributed and bus.frozen and k == "research" and cap == 0))
                     and not (completed.parent / "panel.json").exists()
                 ):
                     raise Pause("budget")

@@ -134,6 +134,10 @@ def validate_proposal(bus, state, data):
     active = state["active"]
     base = active["editor"]
     history = decision.loop_observations(state["history"])
+    if getattr(bus, "attributed", False) is True:
+        if set(data) != {"hypothesis", "proposals"} or len(data["proposals"]) != 1:
+            raise ValueError("Expected a single A1 intervention")
+        data = data | {k: active[k] for k in ("decision", "policy")}
     if (
         set(data) != {"hypothesis", "proposals", "decision", "policy"}
         or not isinstance(data["hypothesis"], str)
@@ -376,13 +380,19 @@ def compare(left, right):
     )
 
 
-def advance(state, arms, rows, plan, history, confirmation=False):
+def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=False):
     from copy import deepcopy
 
     new = deepcopy(state)
     new["successor"] = plan.get("successor", state["successor"])
     new["pending"] = None
-    outcomes = {a: compare(rows["base"], r) for a, r in rows.items() if a not in ("base", "monitor")}
+    if attributed:
+        from scripts import research_a1_review as review
+        if confirmation or set(rows) != {"base", "challenger"}:
+            raise ValueError("Direct review requires one exploratory challenger")
+        outcomes = {"challenger": review.matched(rows, history)}
+    else:
+        outcomes = {a: compare(rows["base"], r) for a, r in rows.items() if a not in ("base", "monitor")}
     # A missing comparison is not a literary loss. Keep only demonstrated
     # harm on the hard exclusion list. Still report abstention to the policy.
     for name, result in outcomes.items():
@@ -390,8 +400,10 @@ def advance(state, arms, rows, plan, history, confirmation=False):
             continue
         patch = {k:v for k,v in arms[name].items() if arms["base"][k]!=v}
         token = direction(arms["base"],patch)
-        proven = any(r["judge"]["gate"]=="fidelity" or r.get("control_regression")
-                     for r in rows[name].values())
+        proven = any(r.get("control_regression") for r in rows[name].values()) or (
+            result["new_failure"] > 0 if attributed
+            else any(r["judge"]["gate"] == "fidelity" for r in rows[name].values())
+        )
         if proven or not result["failed"] and (result["harm"] or result["gain"]<0):
             category = "retired_harm"
             if token not in new["retired"]:

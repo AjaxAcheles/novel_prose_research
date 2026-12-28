@@ -75,13 +75,18 @@ def slot_pool(draft, registry=None):
     return [r[k] for k in range(16) for r in rows if k < len(r)][:16]
 
 
-def same_sites(drafts, base, alternative, registry=None):
+def same_sites(drafts, base, alternative, registry=None, *, structural=False):
     """A selector with identical effective addresses adds no treatment on this panel."""
     from scripts.research_editor import choose
 
     for text in drafts:
-        items = [text[i:j] for i, j in slot_pool(text, registry)]
-        if choose(base, items)[:3] != choose(alternative, items)[:3]:
+        sites = slot_pool(text, registry)
+        items = [text[i:j] for i, j in sites]
+        extra = {}
+        if structural:
+            from scripts.research_a1_review import metadata
+            extra["meta"] = metadata(text, sites)
+        if choose(base, items, **extra)[:3] != choose(alternative, items, **extra)[:3]:
             return False
     return bool(drafts)
 
@@ -128,6 +133,12 @@ def evidence(report):
             "degeneration",
         ):
             counts[k] += h.get(k, 0)
+        for k in ("explicit_keep", "deliberate_keeps", "filter_keeps", "below_legacy_floor",
+                  "reviewed_below_floor", "direct_gains", "direct_unknowns", "direct_losses",
+                  "shared_failures", "avoided_unsafe", "rejected_edits", "rejected_bases",
+                  "quote_review_cases"):
+            if k in h:
+                counts[k] += h[k]
         for channel in ("complete", "diverse", "faithful"):
             counts["net_" + channel] += match.get("yield_net", {}).get(channel, 0)
         counts["procedural"] += int(match["research"])
@@ -135,6 +146,8 @@ def evidence(report):
         counts["unmeasured"] += int(match["failed"])
         if (
             match["gain"] > 0
+            and "transfer" not in match
+            and not match.get("blocked")
             and not match["failed"]
             and not match["harm"]
             and h["literary"]
@@ -187,7 +200,7 @@ def non_gain(h, result):
     )
 
 
-def filter_options(raw, base, exhausted, *, slots=False, drafts=(), registry=None):
+def filter_options(raw, base, exhausted, *, slots=False, drafts=(), registry=None, structural=False):
     """Remove repeated or out-of-profile choices. Preserve the original audit."""
     from scripts.research_editor import DOM, INV, EditorError
 
@@ -216,7 +229,7 @@ def filter_options(raw, base, exhausted, *, slots=False, drafts=(), registry=Non
                         redundant = (
                             not isinstance(v, str)
                             or not 0 < len(v.encode()) <= 3000
-                            or same_sites(drafts, base["selector"], v, registry)
+                            or same_sites(drafts, base["selector"], v, registry, structural=structural)
                         )
                     except EditorError as exc:
                         if exc.__cause__ is not None:
@@ -261,6 +274,21 @@ def boundary(reports, *, available, size):
 
 # A bounded exploration stop is terminal for this contract. No automatic reset on wall or quota.
 HELP = {
+    "transfer": (
+        "The frozen edit earned a direct exploratory preference and preserved the restraint control.",
+        "Inspect the changed passages and seek blind human calibration before replication.",
+        "Close this pilot. No promotion or automatic follow-up.",
+    ),
+    "no_transfer": (
+        "The frozen comparison did not establish both improvement and restraint.",
+        "Inspect the long-scene comparison and the actual control outcome separately.",
+        "Keep the inconclusive or adverse result. No replacement challenge.",
+    ),
+    "safety": (
+        "The challenger failed a source-preservation check.",
+        "Inspect the cited change before considering a different mechanism.",
+        "Keep the method frozen and do not spend the challenge reserve.",
+    ),
     "repeat": (
         "The proposal and its bounded repair produced no eligible new option.",
         "Review the excluded mechanisms and supply a new scope only if their failure context changed.",
@@ -343,7 +371,7 @@ def stop_record(reason, reports, usage):
     counts = Counter()
     for r in reports:
         counts.update(evidence(r)["counts"])
-    why, request, after = HELP.get(
+    why, recommendation, after = HELP.get(
         reason,
         (
             "The operator or a safety boundary ended this campaign.",
@@ -358,6 +386,12 @@ def stop_record(reason, reports, usage):
         "indistinguishable": "Can two unprimed readers compare the distinct safe outputs directly against the draft?",
         "delivery": "Can the original dispatch receipt establish whether the pending attempt finished?",
     }.get(reason)
+    if (reason in ("challenge", "transfer") and reports
+            and reports[-1]["comparison"].get("challenger", {}).get("quote_reviews")):
+        recommendation = (
+            "Inspect the flagged excerpts, actual changes and attributed effects in the matched report. "
+            "Withhold approval if inherited prose explains the preference."
+        )
     return dict(
         request=request,
         objective="Find a safe, materially better fiction editor on matched development panels.",
@@ -373,7 +407,7 @@ def stop_record(reason, reports, usage):
         ],
         spent=usage,
         why=why,
-        recommendation=request,
+        recommendation=recommendation,
         next_step=after,
         human_preference=None,
         independent_replication=False,
@@ -496,7 +530,14 @@ class GuardedTransport(Transport):
                 raise Pause("invalid")
             view["lessons"] = self.index.check(memory.retrieve(None, "slots", records=prior))
             self._note(rd, "retrieved", dict(lesson_ids=[r["id"] for r in view["lessons"]]))
-            prompt = SLOT_PROMPT + json.dumps(view, sort_keys=True)
+            instructions = SLOT_PROMPT
+            if self.attributed:
+                from scripts import research_a1_review as review
+                view["instructions"] = review.instructions(view["instructions"])
+                view["active"] = {"editor": view["active"]["editor"]}
+                view.pop("research_branch", None)
+                instructions = review.PROPOSE_TASK
+            prompt = instructions + json.dumps(view, sort_keys=True)
         if stage == "compose":
             view = json.loads(prompt.splitlines()[-1])
             if not useful_pair(view["history"], view["INV"], view["DOM"]):
@@ -526,6 +567,7 @@ class GuardedTransport(Transport):
                 base,
                 {k for (parent, k), v in self.retired.items() if v >= 2 and parent == mechanism(base)},
                 slots=slots,
+                structural=self.attributed,
                 registry=self.config.get("slot_locks"),
                 drafts=self.drafts[offset : offset + self.config["size"]] if slots else (),
             )

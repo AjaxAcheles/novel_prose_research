@@ -74,13 +74,16 @@ class EditorError(ValueError):
         self.kind = kind
 
 
-def choose(source, items, calls=0):
+def choose(source, items, calls=0, *, meta=None):
     if not items:
         return []
     import subprocess
 
     try:
-        indices = policy.isolated(source, {"items": items})
+        view = {"items": items}
+        if meta is not None:
+            view["meta"] = meta
+        indices = policy.isolated(source, view)
     except (ValueError, subprocess.TimeoutExpired, TypeError) as exc:
         raise EditorError(calls) from exc
     if (
@@ -124,7 +127,7 @@ def risk(source, text):
     return re.findall(protected, source.lower()) != re.findall(protected, text.lower())
 
 
-def request(inputs, targets, instruction, prior=None):
+def request(inputs, targets, instruction, prior=None, *, allow_keep=False):
     draft = inputs["ai_draft"]
     payload = dict(
         ai_draft=draft,
@@ -132,7 +135,11 @@ def request(inputs, targets, instruction, prior=None):
         outline=inputs.get("outline"),
         targets={f"P{i}": draft[a:b] for i, (a, b) in enumerate(targets, 1)},
     )
-    prefix = revision.VERSION + "\n" + revision.RULES + " " + INSTRUCTIONS[instruction]
+    rules, choices = revision.RULES, INSTRUCTIONS
+    if allow_keep:
+        from scripts import research_a1_review as review
+        rules, choices = review.slot_rules(rules), review.instructions(choices)
+    prefix = revision.VERSION + "\n" + rules + " " + choices[instruction]
     if prior is not None:
         prefix += " Rewrite the marked lines once more. Restore any missing motives, cause, actors and uncertainty in the prior prose. Output only corrected fiction lines."
         payload["prior_prose"] = prior
@@ -184,6 +191,9 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         and recipe.get("paradigm") == "slots"
         and ranked is None
     )
+    attributed = getattr(bus, "attributed", False) is True
+    if attributed and not pilot:
+        raise ValueError("Attributed review requires ranked slots")
     if recipe.get("paradigm") == "hybrid" and selection == "baseline":
         selection = "broad"
     if pilot:
@@ -195,7 +205,11 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         original = slot_pool(draft, bus.config.get("slot_locks"))
     else:
         original = ranked if ranked is not None else revision.request(**inputs, selection=selection)[0]
-    selected = choose(recipe["selector"], [draft[a:b] for a, b in original])
+    selection_args = {}
+    if attributed:
+        from scripts.research_a1_review import metadata
+        selection_args["meta"] = metadata(draft, original)
+    selected = choose(recipe["selector"], [draft[a:b] for a, b in original], **selection_args)
     if ranked is None and (recipe.get("paradigm") == "hybrid" or recipe.get("program")):
         try:
             rank = systems.program(
@@ -214,10 +228,12 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     replies = []
     attempts = []
     explicit = 0
+    keep_indices = set()
     for n in range(recipe["calls"] if targets else 0):
-        prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None)
+        prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None,
+                                **({"allow_keep": True} if attributed else {}))
         answer = bus.write(task, recipe, prompt, count, n)
-        if bus.config.get("sprint"):
+        if bus.config.get("sprint") or attributed:
             from scripts.research_sprint import slot_keeps
             parsed, count_kept = slot_keeps(answer,draft,targets)
             explicit += count_kept
@@ -229,6 +245,13 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         if status != "complete" or any(len(x) > 1300 for x in parts):
             if status=="complete":attempts[-1]["status"]="oversize"
             break
+        if attributed and explicit:
+            # Only honor explicit markers in a completely valid, ordered envelope.
+            lines = [s.strip() for s in answer.splitlines() if s.strip()]
+            keep_indices = {i for i, line in enumerate(lines)
+                            if re.fullmatch(rf"\[P{i + 1}\]\s+KEEP", line)}
+            if len(keep_indices) != explicit:
+                raise EditorError(len(attempts))
         replies.append(parts)
         if bus.config.get("sprint") and not any(
             not revision_copy(draft,a,b,x) and compatible(draft[a:b],x,recipe["validator"])
@@ -253,6 +276,8 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     for i, (a, b) in enumerate(targets):
         if not replies:
             break
+        if i in keep_indices:
+            continue
         text = draft[a:b]
         raw.append(dict(start=a, end=b, text=replies[-1][i]))
         candidates = list(enumerate(replies, 1))
@@ -326,6 +351,8 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
                  writer_accepted_targets=len(output["applied"]))
     if bus.config.get("sprint"):
         stats.update(explicit_keep=explicit,echo_targets=max(0,stats["echo_targets"]-explicit))
+    if attributed:
+        stats.update(explicit_keep=len(keep_indices), kept_targets=[i + 1 for i in sorted(keep_indices)])
     # Preserve exact sealed-loop-v1 result shapes for historical offline replay.
     extra = {} if bus.config.get("version") == "sealed-loop-v1" else {"diagnostics": stats}
     return dict(
@@ -347,6 +374,10 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
             if len(replies) < len(attempts)
             else "rewrite"
             if rewritten != draft
+            else "keep"
+            if attributed and len(keep_indices) == len(targets)
+            else "filter_keep"
+            if attributed and not edits and options and len(options) + len(keep_indices) == len(targets)
             else "veto"
         ),
     )
@@ -363,7 +394,7 @@ def control_check(scene):
     return dict(status="local_abstention", calls=0)
 
 
-def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
+def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *, baseline=None):
     from scripts import evaluate_prose as evaluator
     from scripts import story_contract as story
     from scripts import wqrm_shadow
@@ -372,17 +403,24 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
     from scripts.research_cases import project_inputs
 
     bus.arm = arm
+    attributed = getattr(bus, "attributed", False) is True
+    if attributed:
+        from scripts import research_a1_review as review
+        if arm not in ("base", "challenger") or (arm == "base") != (baseline is None):
+            raise ValueError("Expected a single matched pair")
     root = folder / arm
     rows = {}
     corpus = []
     rating_root = bus.authority if bus.config.get("sprint") else bus.root
-    judge = evaluator.bind_ratings(bus, rating_root / "ratings/dev", identity)
+    judge = None if attributed else evaluator.bind_ratings(bus, rating_root / "ratings/dev", identity)
     for task in panel:
         bus.check()
         scene = scenes[task]
         data = project_inputs(scene, supplied_outline=scene.get("outline"))
         path = local(root, "rollouts/" + task + ".json")
         binding = digest([identity, task, data, recipe, arm, bus.round])
+        if attributed and baseline is not None:
+            binding = digest([binding, review.VERSION, digest(baseline[task])])
         if path.exists():
             item = read_json(path)
             if item.pop("receipt") != digest(item) or item["binding"] != binding:
@@ -444,12 +482,17 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 raise ValueError("Changed evaluation")
             row.update(old)
         else:
-            wqrm_shadow.observe(row, data)
+            if attributed:
+                row["below_legacy_floor"] = 0 < row["edit_ratio"] < story.MIN_EDIT
+            else:
+                wqrm_shadow.observe(row, data)
             j = dict(rubric=story.STORY_RUBRIC, quality_delta=None, comparisons={})
             if evaluator.constraints(data, result):
                 j.update(gate="constraints")
             elif not audit["passed"]:
                 j.update(gate="diversity")
+            elif attributed:
+                j = review.evaluate(bus, data, row, None if baseline is None else baseline[task])
             elif row["edit_ratio"] < story.MIN_EDIT:
                 j.update(
                     gate="skipped", reason=result["outcome"] if not row["edit_ratio"] else "minimum_edit"
@@ -473,7 +516,7 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress):
                 except InvalidModelReply:
                     j.update(gate="unjudged", reason="invalid_judge")
             row.update(judge=j, diversity=audit)
-            if bus.config.get("quality"):
+            if bus.config.get("quality") and not attributed:
                 from scripts import research_signals as quality
 
                 row["quality"] = quality.evaluate(row, scenes[task])
