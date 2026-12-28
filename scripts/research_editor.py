@@ -221,18 +221,32 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     targets = [original[i] for i in selected]
     if len(targets) > 16 or len(set(targets)) != len(targets):
         raise EditorError(0)
+    missed = False
     if pilot:
         # Let the selector inspect every eligible site before bounding the writer.
         targets = sorted(targets[:3])
+        if attributed:
+            required = [tuple(site) for site in bus.config.get("required_sites", {}).get(task, [])]
+            if not set(required) <= set(original):
+                from scripts.research_transport import Pause
+                raise Pause("unsuitable_input")
+            if not set(required) <= set(targets):
+                missed = True
+                targets = []
     elapsed = time.monotonic() - start
     replies = []
     attempts = []
     explicit = 0
     keep_indices = set()
+    degenerate = False
     for n in range(recipe["calls"] if targets else 0):
         prompt, count = request(inputs, targets, recipe["instruction"], replies[-1] if replies else None,
                                 **({"allow_keep": True} if attributed else {}))
         answer = bus.write(task, recipe, prompt, count, n)
+        if attributed:
+            degenerate = systems.degeneration(answer) and not any(
+                systems.degeneration(draft[a:b]) for a, b in targets
+            )
         if bus.config.get("sprint") or attributed:
             from scripts.research_sprint import slot_keeps
             parsed, count_kept = slot_keeps(answer,draft,targets)
@@ -353,6 +367,11 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         stats.update(explicit_keep=explicit,echo_targets=max(0,stats["echo_targets"]-explicit))
     if attributed:
         stats.update(explicit_keep=len(keep_indices), kept_targets=[i + 1 for i in sorted(keep_indices)])
+        stats["applied_sites"] = [[e["start"], e["end"]] for e in output["applied"]]
+        stats["degeneration"] = int(degenerate or any(
+            systems.degeneration(e["text"]) and not systems.degeneration(draft[e["start"]:e["end"]])
+            for e in output["applied"]
+        ))
     # Preserve exact sealed-loop-v1 result shapes for historical offline replay.
     extra = {} if bus.config.get("version") == "sealed-loop-v1" else {"diagnostics": stats}
     return dict(
@@ -368,7 +387,9 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         coverage=sum(b - a for a, b in targets) / len(draft),
         edit_stats=output["edit_stats"],
         outcome=(
-            "no_target"
+            "selector_miss"
+            if missed
+            else "no_target"
             if not targets
             else "invalid"
             if len(replies) < len(attempts)
@@ -401,11 +422,13 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
     from scripts.diversity import audit_corpus
     from scripts.prose_common import InvalidModelReply
     from scripts.research_cases import project_inputs
+    from scripts.research_transport import Pause
 
     bus.arm = arm
     attributed = getattr(bus, "attributed", False) is True
     if attributed:
         from scripts import research_a1_review as review
+        from scripts.research_stops import StopPolicy, case_event
         if arm not in ("base", "challenger") or (arm == "base") != (baseline is None):
             raise ValueError("Expected a single matched pair")
     root = folder / arm
@@ -430,6 +453,8 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
             try:
                 result = execute(bus, task, data, recipe)
             except EditorError as exc:
+                if attributed and exc.kind == "protected_text":
+                    raise Pause("protected_text") from exc
                 result = dict(
                     rewritten_text=data["ai_draft"],
                     runtime_error="terminal_length" if exc.kind=="terminal_length" else "isolated editor rejected",
@@ -445,7 +470,6 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
             item = dict(binding=binding, result=result)
             write_json(path, item | dict(receipt=digest(item)))
         if (bus.config.get("study") == "rd-v4" or bus.config.get("watch")) and result["local_cpu_seconds"] >= 60:
-            from scripts.research_transport import Pause
             raise Pause("cpu")
         rows[task] = dict(
             task=task,
@@ -455,7 +479,12 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
             shadow_code=story.shadow_id(),
             binding=binding,
         )
-        if not evaluator.constraints(data, result):
+        if attributed and result.get("diagnostics", {}).get("degeneration"):
+            bus.degenerations = getattr(bus, "degenerations", 0) + 1
+            reason = StopPolicy.DISCOVERY.decide("degeneration", degenerations=bus.degenerations).stop_campaign
+            if reason:
+                raise Pause(reason)
+        elif not evaluator.constraints(data, result):
             corpus.append(
                 dict(
                     scene_id=task,
@@ -487,7 +516,9 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
             else:
                 wqrm_shadow.observe(row, data)
             j = dict(rubric=story.STORY_RUBRIC, quality_delta=None, comparisons={})
-            if evaluator.constraints(data, result):
+            if attributed and result.get("diagnostics", {}).get("degeneration"):
+                j.update(gate="constraints", reason="degeneration")
+            elif evaluator.constraints(data, result):
                 j.update(gate="constraints")
             elif not audit["passed"]:
                 j.update(gate="diversity")
@@ -524,5 +555,14 @@ def evaluate_arm(bus, folder, arm, recipe, scenes, panel, identity, progress, *,
                 from scripts import research_markers
                 row["markers"] = research_markers.compare(data["ai_draft"], result["rewritten_text"])
             write_json(path, row | dict(receipt=digest(row)))
+        if attributed:
+            event = case_event(result, row["judge"])
+            if event == "invalid_measurement" and not row["judge"].get("reused"):
+                bus.invalid_measurements = getattr(bus, "invalid_measurements", 0) + 1
+            reason = StopPolicy.DISCOVERY.decide(
+                event, invalid_measurements=getattr(bus, "invalid_measurements", 0)
+            ).stop_campaign
+            if reason:
+                raise Pause(reason)
         progress(row)
     return rows

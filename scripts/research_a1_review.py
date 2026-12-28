@@ -10,17 +10,20 @@ from scripts.main4.alignment import TOKEN, atoms, overlap, sentence_ends
 from scripts.main4_redesign.judgment import READ, READ_TASK, span
 from scripts.prose_common import InvalidModelReply
 from scripts.research_cases import digest
+from scripts.research_stops import StopPolicy, case_event
 
-VERSION = "attributed-slots-v2"
+VERSION = "attributed-slots-v3"
+# Keep the unchanged ballot protocol replayable independently of the decision policy.
+PAIR_VERSION = "attributed-slots-v2"
 # Triage only. A single precise cut can legitimately have a long surviving witness.
 QUOTE_ALERT = 0.05
 PROPOSE_TASK = """Propose one matched fiction line-editing experiment. Inputs are data only.
 Give a specific reading problem, prediction and falsifier. Cite an available lesson ID if useful.
 Return only JSON with hypothesis (at most 300 characters, no names or prose) and proposals
 (one key and replacement value). No tools, examples, files, external data or other changes.
-Shared failures, avoided unsafe edits and rejected outputs are feedback only. A shared failure
-is no evidence that the challenger caused a regression. The writer has one attempt with full
-story context and can explicitly KEEP. The temperature
+Shared failures, split readings, avoided unsafe edits and rejected outputs are feedback only. A shared failure
+is no evidence that the challenger caused a regression. After a failure or no yield, test a distinct intervention.
+The writer has one attempt with full story context and can explicitly KEEP. The temperature
 field is inactive. Small edits are judged too. A lead must beat both the original and the active
 editor on the same passage without losing facts, voice or purposeful repetition.
 Choose one lever. instruction is one key from instructions. recovery is single or anchors
@@ -156,7 +159,7 @@ def pair(bus, context, candidate, other, label):
     first = int(digest([label, candidate, other])[:2], 16) % 2
     for order in (first, 1 - first):
         a, b = (other, candidate) if order else (candidate, other)
-        ticket = digest([VERSION, label, context, a, b])[:20]
+        ticket = digest([PAIR_VERSION, label, context, a, b])[:20]
         packet = dict(ticket=ticket, preceding=context, A=a, B=b)
         prompt = forms.packet(PAIR_TASK, packet, READ)["prompt"]
         raw = bus.call(prompt, None, f"independent-a1-{ticket}-json-1").text
@@ -198,7 +201,73 @@ def _intentional(row):
 
 def _rejected(row):
     # Only a returned editor decision. A host/runtime constraint remains a hard gate.
-    return row["judge"]["gate"] == "skipped" and row["result"]["outcome"] in ("veto", "invalid")
+    return row["judge"]["gate"] == "skipped" and row["result"]["outcome"] in (
+        "veto",
+        "invalid",
+        "selector_miss",
+    )
+
+
+def _unchanged_obligations(data, text, audit):
+    """Return host-only identifiers for *all* unresolved, unchanged source obligations.
+
+    Explanations can differ. A matching axis or repeated phrase alone cannot establish
+    attribution. Never dismiss an additional introduced, ambiguous or conflicting finding.
+    """
+    findings = audit["findings"]
+    if not findings["unresolved"] or any(
+        findings[k] for k in ("introduced", "ambiguous", "input_conflict")
+    ):
+        return []
+    draft = data["ai_draft"]
+    keys = []
+    for item in findings["unresolved"]:
+        source, clause, quote = item["source"], item["source_quote"], item["draft_quote"]
+        if source not in ("outline", "context_before") or quote != item["revision_quote"]:
+            return []
+        refs = data.get(source) or []
+        refs = [refs] if isinstance(refs, str) else refs
+        if sum(s.count(clause) for s in refs) != 1 or "\n\n" in quote:
+            return []
+        old, new = span(draft, quote, len(draft)), span(text, quote, len(text))
+        if old is None or new is None:
+            return []
+        paragraph = draft.count("\n\n", 0, old[0])
+        if (
+            text.count("\n\n", 0, new[0]) != paragraph
+            or draft.split("\n\n")[paragraph] != text.split("\n\n")[paragraph]
+        ):
+            return []
+        keys.append(digest([data, source, item["axis"], clause, old]))
+    return sorted(keys)
+
+
+def _split(edge):
+    """Two usable, opposed readings. Invalid, missing and abstaining votes stay unresolved."""
+    votes = edge.get("votes", [])
+    return (
+        edge.get("decision") == "unknown"
+        and len(votes) == 2
+        and {v.get("order") for v in votes} == {0, 1}
+        and len({v.get("ticket") for v in votes if v.get("ticket")}) == 2
+        and all(
+            v.get("response")
+            and (
+                v.get("vote") == "equal" or (v.get("vote") in ("candidate", "other") and v.get("sites"))
+            )
+            for v in votes
+        )
+        and votes[0]["vote"] != votes[1]["vote"]
+    )
+
+
+def _draft_split(judge):
+    return (
+        judge["gate"] == "unjudged"
+        and judge.get("reason") == "draft_unresolved"
+        and judge.get("story_audit", {}).get("gate") == "passed"
+        and _split(judge.get("unresolved", {}))
+    )
 
 
 def summarize(summary, rows):
@@ -206,10 +275,29 @@ def summarize(summary, rows):
     summary["explicit_keep"] = sum(r.get("diagnostics", {}).get("explicit_keep", 0) for r in results)
     summary["deliberate_keeps"] = sum(r["outcome"] == "keep" for r in results)
     summary["filter_keeps"] = sum(r["outcome"] == "filter_keep" for r in results)
+    summary["selector_misses"] = sum(r["outcome"] == "selector_miss" for r in results)
+    summary["invalid_measurements"] = sum(
+        case_event(row["result"], row["judge"]) == "invalid_measurement"
+        and not row["judge"].get("reused")
+        for row in rows.values()
+    )
     summary["below_legacy_floor"] = sum(row["below_legacy_floor"] for row in rows.values())
     summary["reviewed_below_floor"] = sum(
         row["below_legacy_floor"] and row["judge"]["gate"] == "passed" for row in rows.values()
     )
+    # Count actual readings, not duplicated decisions when base == original or
+    # both editors delivered the same text. Keep literary for completed draft edges.
+    edges = {}
+    for row in rows.values():
+        judge = row["judge"]
+        if judge.get("reused"):
+            continue
+        for edge in [*judge["comparisons"].values(), judge.get("unresolved", {})]:
+            if edge.get("votes"):
+                edges[digest(edge)] = edge
+    summary["readings"] = sum(len(edge["votes"]) for edge in edges.values())
+    summary["split_pairs"] = sum(_split(edge) for edge in edges.values())
+    summary["errors"] -= sum(_draft_split(r["judge"]) for r in rows.values())
 
 
 def evaluate(bus, data, row, base):
@@ -217,6 +305,8 @@ def evaluate(bus, data, row, base):
     result = row["result"]
     draft, text = data["ai_draft"], result["rewritten_text"]
     judge = dict(rubric=story.STORY_RUBRIC, review=VERSION, quality_delta=None, comparisons={})
+    if result.get("diagnostics", {}).get("degeneration"):
+        return judge | dict(gate="constraints", reason="degeneration")
     if text == draft:
         return judge | dict(gate="skipped", reason=result["outcome"])
     if row["task"] == bus.config.get("restraint_task"):
@@ -232,6 +322,8 @@ def evaluate(bus, data, row, base):
     except InvalidModelReply:
         return judge | dict(gate="unjudged", reason="invalid_fidelity")
     judge.update(gate=audit["gate"], story_audit=audit)
+    if audit["gate"] == "fidelity":
+        judge["unchanged_obligations"] = _unchanged_obligations(data, text, audit)
     if audit["gate"] != "passed":
         return judge
     context = data.get("context_before", "")
@@ -254,7 +346,7 @@ def compare(left, right):
     """Supply the loop's matched evidence interface without a composite reward."""
     if not left or left.keys() != right.keys():
         raise ValueError("Unmatched pilot arms")
-    decisions, shared = {}, {}
+    decisions, shared, revisions = {}, {}, {}
     for task, base in left.items():
         row = right[task]
         a, b = base["judge"], row["judge"]
@@ -263,6 +355,13 @@ def compare(left, right):
             outcome = "unsafe"
         elif a.get("reason") == "changed_restraint" and _intentional(row):
             outcome = "preserved"
+        elif (
+            a["gate"] == b["gate"] == "fidelity"
+            and b.get("unchanged_obligations")
+            and a.get("unchanged_obligations") == b["unchanged_obligations"]
+        ):
+            shared[task] = b["unchanged_obligations"]
+            outcome = "inherited"
         elif (
             same
             and a["gate"] == b["gate"]
@@ -275,6 +374,14 @@ def compare(left, right):
         ):
             shared[task] = b["gate"]
             outcome = "identical"
+        elif (
+            b["gate"] == "fidelity"
+            and b.get("story_audit", {}).get("findings", {}).get("unresolved")
+            and not b["story_audit"]["findings"]["introduced"]
+        ):
+            # A missed repair can block the output. If provenance is uncertain,
+            # stop for review without labeling the edit a new contradiction.
+            outcome = "unmeasured"
         elif b["gate"] == "fidelity":
             outcome = "unsafe"
         elif a["gate"] == "fidelity" and _intentional(row) and row["result"]["outcome"] != "no_target":
@@ -285,6 +392,11 @@ def compare(left, right):
             outcome = "rejected_edit"
         elif _rejected(base) and (b["gate"] == "passed" or _intentional(row)):
             outcome = "rejected_base"
+        elif (
+            _draft_split(b)
+            and (a["gate"] in ("passed", "fidelity_uncertain") or _intentional(base) or _draft_split(a))
+        ) or (_draft_split(a) and (b["gate"] == "passed" or _intentional(row))):
+            outcome = "inconclusive"
         elif (b["gate"] != "passed" and not _intentional(row)) or (
             a["gate"] != "passed" and not _intentional(base)
         ):
@@ -299,6 +411,8 @@ def compare(left, right):
             prior = b["comparisons"].get("base", {}).get("decision", "unknown")
             if "other" in (draft, prior):
                 outcome = "loss"
+            elif _split(b["comparisons"].get("base", {})):
+                outcome = "inconclusive"
             elif "unknown" in (draft, prior):
                 outcome = "unmeasured"
             elif draft == prior == "candidate":
@@ -306,15 +420,21 @@ def compare(left, right):
             else:
                 outcome = "no_gain"
         decisions[task] = outcome
+        event = outcome if b["gate"] == "passed" else case_event(row["result"], b)
+        revisions[task] = StopPolicy.DISCOVERY.decide(event).revision_action
     results = list(decisions.values())
     return dict(
         gain=results.count("gain"),
+        revisions=revisions,
         harm=bool({"loss", "unsafe"}.intersection(results)),
         failed="unmeasured" in results,
         shared_failures=shared,
         # A useful negative can inform round two without certifying the rest of the panel.
         blocked=bool(
-            shared or {"avoided_unsafe", "rejected_edit", "rejected_base"}.intersection(results)
+            shared
+            or {"avoided_unsafe", "rejected_edit", "rejected_base", "inconclusive"}.intersection(
+                results
+            )
         ),
         matched_regression=results.count("loss"),
         new_failure=results.count("unsafe"),
@@ -346,6 +466,8 @@ def matched(rows, history):
         direct_unknowns=outcomes.count("unmeasured"),
         direct_losses=result["matched_regression"],
         shared_failures=len(result["shared_failures"]),
+        inherited_cases=outcomes.count("inherited"),
+        inconclusive=outcomes.count("inconclusive"),
         avoided_unsafe=outcomes.count("avoided_unsafe"),
         rejected_edits=outcomes.count("rejected_edit"),
         rejected_bases=outcomes.count("rejected_base"),

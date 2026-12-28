@@ -169,7 +169,11 @@ citations (list of exact evidence IDs)}. Generic lessons only, no source text or
         prompt += (
             "These are exploratory AI readings. Wins compare to the draft. Direct gains also "
             "beat the active editor on the same input. Separate deliberate KEEP from copying, "
-            "invalid replies, filter decisions and lack of opportunity. Unknowns are unmeasured. "
+            "invalid replies, filter decisions and lack of opportunity. Readings count delivered votes. "
+            "Literary counts completed draft comparisons. A split is inconclusive. An inherited case "
+            "blocks credit without demonstrating harm by the challenger. Only an explicit retirement "
+            "field establishes which arm was retired. Local harm rejects a revision. A selector miss "
+            "or no opportunity supplies no evidence of prose quality. "
             "Recommend a specific falsifiable adjustment, or describe the missing evidence.\n"
         )
     if getattr(bus, "config", {}).get("watch"):
@@ -404,6 +408,8 @@ def run(bus, index, scenes, explore, reserve, started):
             controls[a] = editor.control_check(scenes[control])
             extra = {"baseline": rows["base"]} if attributed and a == "challenger" else {}
             rows[a] = editor.evaluate_arm(bus, folder, a, arms[a], scenes, tasks, cfg["identity"], progress, **extra)
+            if cfg.get("autonomy") and any(r.get("control_regression") for r in rows[a].values()):
+                raise Pause("control_regression")
             summary = branches.summarize(watch["sequence"] if watch else n, a, rows[a])
             if attributed:
                 review.summarize(summary, rows[a])
@@ -429,6 +435,9 @@ def run(bus, index, scenes, explore, reserve, started):
 
         for a in (("base", "challenger") if attributed else arms):
             screen(a)
+        provenance = None
+        if cfg.get("autonomy") and not confirm:
+            provenance = {t: (scenes[t]["book"], digest(scenes[t]["ai_draft"])) for t in tasks}
         if not confirm and not attributed:
             bus.arm = "design"
             merged = freeze(folder / "composition.json", lambda: branches.compose(bus, index, arms, history))
@@ -437,7 +446,7 @@ def run(bus, index, scenes, explore, reserve, started):
                 and branches.direction(
                     arms["base"], {k: v for k, v in merged.items() if v != arms["base"][k]}
                 )
-                not in state["retired"]
+                not in state["retired"] + state.get("paused", [])
             ):
                 arms["composed"] = merged
                 screen("composed")
@@ -449,10 +458,14 @@ def run(bus, index, scenes, explore, reserve, started):
             new, action, reason = state, "keep", "challenge_complete"
             results = {"challenger": review.transfer(review.matched(rows, history), tasks, rows["challenger"])}
         elif attributed:
-            new, action, reason, results = branches.advance(state, arms, rows, plan, history, attributed=True)
+            new, action, reason, results = branches.advance(
+                state, arms, rows, plan, history, attributed=True, provenance=provenance
+            )
         else:
             view = continuous.selection(rows) if watch else rows
-            new, action, reason, results = branches.advance(state, arms, view, plan, history, confirm)
+            new, action, reason, results = branches.advance(
+                state, arms, view, plan, history, confirm, provenance=provenance
+            )
         status.update(action="reflect", reason=reason)
         changes = {
             a: {

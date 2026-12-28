@@ -10,6 +10,7 @@ from scripts import story_contract as story
 from scripts.prose_common import json_reply, read_json
 from scripts.research_cases import digest, local, project_inputs
 from scripts.research_ledger import transaction
+from scripts.research_stops import StopPolicy
 from scripts.research_transport import Pause, Transport
 
 VERSION = "exploration-boundary-1"
@@ -136,7 +137,8 @@ def evidence(report):
         for k in ("explicit_keep", "deliberate_keeps", "filter_keeps", "below_legacy_floor",
                   "reviewed_below_floor", "direct_gains", "direct_unknowns", "direct_losses",
                   "shared_failures", "avoided_unsafe", "rejected_edits", "rejected_bases",
-                  "quote_review_cases"):
+                  "quote_review_cases", "readings", "split_pairs", "inconclusive", "inherited_cases",
+                  "invalid_measurements", "selector_misses"):
             if k in h:
                 counts[k] += h[k]
         for channel in ("complete", "diverse", "faithful"):
@@ -187,6 +189,8 @@ def non_gain(h, result):
     """Ignore absent opportunities and unreliable measurements when counting recurrence."""
     return (
         not result["research"]
+        and not h.get("inherited_cases")
+        and not h.get("inconclusive")
         and not h.get("errors")
         and not h.get("uncertain")
         and result["gain"] <= 0
@@ -252,7 +256,15 @@ def filter_options(raw, base, exhausted, *, slots=False, drafts=(), registry=Non
 def boundary(reports, *, available, size):
     """First decisive boundary. No restart on proxy, proposal count or technical yield."""
     totals = Counter()
+    invalid = degenerate = 0
     for i, r in enumerate(reports, 1):
+        if any(h.get("control_regression") for h in r["history"]):
+            return "control_regression", totals
+        invalid += sum(h.get("invalid_measurements", 0) for h in r["history"])
+        degenerate += sum(h.get("degeneration", 0) for h in r["history"])
+        health = StopPolicy.DISCOVERY.decide("keep", degenerations=degenerate, invalid_measurements=invalid)
+        if health.stop_campaign:
+            return health.stop_campaign, totals
         state = evidence(r)
         totals.update(state["counts"])
         if state["leads"]:
@@ -274,6 +286,21 @@ def boundary(reports, *, available, size):
 
 # A bounded exploration stop is terminal for this contract. No automatic reset on wall or quota.
 HELP = {
+    "judge_failure": (
+        "Repeated invalid judge responses undermine measurement.",
+        "Check the judge contract independently of editorial preference.",
+        "Rehearse the parser offline before any new allowance.",
+    ),
+    "degeneration": (
+        "Two degenerations triggered the campaign integrity limit.",
+        "Inspect the output protocol and loop checks.",
+        "Keep affected revisions withheld.",
+    ),
+    "unsuitable_input": (
+        "The registered source or editing sites cannot support a required correction.",
+        "Review the obligation, draft witness, locks and authorized editing region.",
+        "Resolve the source or register suitable material under a new plan.",
+    ),
     "transfer": (
         "The frozen edit earned a direct exploratory preference and preserved the restraint control.",
         "Inspect the changed passages and seek blind human calibration before replication.",
@@ -310,9 +337,14 @@ HELP = {
         "Run only on the new groups.",
     ),
     "measurement": (
-        "Evaluation failures left no usable comparison.",
+        "A required comparison was missing or could not be validated.",
         "Resolve invalid or missing evidence before paying for more writing.",
         "Validate the affected measurement with fixtures first.",
+    ),
+    "inconclusive": (
+        "Valid reversed readings disagreed and no further screen remains.",
+        "Report both readings and withhold any claim of improvement.",
+        "Close this allowance. Seek independent evidence before repeating the comparison.",
     ),
     "no_review": (
         "No experimental work reached a literary comparison.",
@@ -451,6 +483,7 @@ class GuardedTransport(Transport):
             raise Pause("missing_ledger")
         self.screened = []
         self.retired = Counter()
+        self.deferred = set()
         self.ready = False
 
     def _open(self):
@@ -480,6 +513,8 @@ class GuardedTransport(Transport):
                 raise ValueError("Missing completed snapshot")
 
             snapshot = loop.freeze(rd / "snapshot.json", missing)
+            # A fresh question after one failed screen, not a permanent exclusion.
+            self.deferred.clear()
             for h in item["history"]:
                 a = h["arm"]
                 if a in CONTROLS or a == "composed":
@@ -490,7 +525,12 @@ class GuardedTransport(Transport):
                 # Two tested non-gains per effective recipe. Missing opportunity,
                 # a technical improvement and unjudged evidence are not losses.
                 result = item["comparison"][a]
-                if non_gain(h, result):
+                if self.attributed and (
+                    h.get("inconclusive") or h.get("selector_misses") or result["harm"]
+                    or result["failed"] or not h.get("applied_edits")
+                ):
+                    self.deferred.add(mechanism(recipe))
+                if not self.attributed and non_gain(h, result):
                     self.retired[mechanism(snapshot["arms"]["base"]), mechanism(recipe)] += 1
             self.screened.append(item)
 
@@ -565,7 +605,8 @@ class GuardedTransport(Transport):
             masked, removed = filter_options(
                 original,
                 base,
-                {k for (parent, k), v in self.retired.items() if v >= 2 and parent == mechanism(base)},
+                {k for (parent, k), v in self.retired.items() if v >= 2 and parent == mechanism(base)}
+                | self.deferred,
                 slots=slots,
                 structural=self.attributed,
                 registry=self.config.get("slot_locks"),

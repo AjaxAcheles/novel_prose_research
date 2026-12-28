@@ -132,13 +132,26 @@ def scene(n):
     )
 
 
-def fake_plan():
+def fake_plan(*, source_reviews=None):
     scenes = {f"dev/c{n}": scene(n) for n in range(6)}
     locks = {t: [[0, 5]] for t in scenes}
     panels = [list(scenes)[n : n + 2] for n in (0, 2, 4)]
     scenes["control"] = dict(control=True, unavailable=True, ai_draft="A light came on.")
     return dict(
         panels=panels,
+        suitability=a1.inputs.panel(
+            scenes,
+            locks,
+            {
+                digest(a1.project_inputs(s, supplied_outline=s["outline"])): [
+                    dict(mode="preserve", state="covered", witness="A key,")
+                ]
+                for s in scenes.values()
+                if not s["control"]
+            }
+            if source_reviews is None
+            else source_reviews,
+        ),
         locks=locks,
         code="fixture",
         caps=a1.CAPS,
@@ -246,6 +259,76 @@ class Comparison(TestCase):
                 self.assertEqual(m["failed"], expected == "unmeasured")
                 self.assertEqual(m["gain"], int(expected == "gain"))
 
+    def test_only_the_exact_unchanged_obligation_is_shared(self):
+        source = {"ai_draft": "A spare seat.\n\nShe offers the bowl.", "outline": ["He must taste it."]}
+        finding = dict(
+            axis="action",
+            source="outline",
+            source_quote="must taste",
+            draft_quote="She offers the bowl.",
+            revision_quote="She offers the bowl.",
+        )
+
+        def failed(text, *, item=finding, extra=None):
+            row = self.row(text, "tie")
+            issues = {k: [] for k in story.KINDS}
+            issues["unresolved"] = [item]
+            if extra:
+                issues[extra] = [finding]
+            audit = dict(findings=issues)
+            row["judge"] = dict(
+                gate="fidelity",
+                story_audit=audit,
+                comparisons={},
+                unchanged_obligations=review._unchanged_obligations(source, text, audit),
+            )
+            return row
+
+        base = {"x": failed("An empty seat.\n\nShe offers the bowl.")}
+        other = "An unoccupied chair.\n\nShe offers the bowl."
+        result = review.compare(
+            base, {"x": failed(other, item=dict(finding, effect="Another wording."))}
+        )
+        self.assertEqual(result["outcomes"]["x"], "inherited")
+        self.assertTrue(result["blocked"])
+        self.assertFalse(result["new_failure"] or result["harm"])
+        for row in (
+            failed(other + " He refuses."),
+            failed(other + " She offers the bowl."),
+            failed(other, item=dict(finding, axis="causality")),
+            failed(other, item=dict(finding, source_quote="taste it")),
+            failed(other, extra="ambiguous"),
+        ):
+            uncertain = review.compare(base, {"x": row})
+            self.assertTrue(uncertain["failed"])
+            self.assertFalse(uncertain["harm"] or uncertain["gain"])
+        self.assertEqual(
+            review.compare(base, {"x": failed(other, extra="introduced")})["new_failure"], 1
+        )
+
+    def test_valid_reverse_split_is_distinct_from_missing_or_malformed_evidence(self):
+        base = {"x": self.row("first", "tie")}
+        challenger = self.row("other", "candidate")
+        votes = [
+            dict(order=0, vote="equal", sites=[], ticket="a", response="r1"),
+            dict(order=1, vote="candidate", sites=[0], ticket="b", response="r2"),
+        ]
+        edge = dict(decision="unknown", votes=votes)
+        challenger["judge"]["comparisons"]["base"] = edge
+        result = review.compare(base, {"x": challenger})
+        self.assertEqual(result["outcomes"]["x"], "inconclusive")
+        self.assertTrue(result["blocked"])
+        self.assertFalse(result["failed"] or result["harm"] or result["gain"])
+        for alt in (
+            dict(order=0),
+            dict(vote="unable"),
+            dict(sites=[]),
+            dict(ticket="a"),
+            dict(response=None),
+        ):
+            edge["votes"] = [votes[0], votes[1] | alt]
+            self.assertTrue(review.compare(base, {"x": challenger})["failed"])
+
     def test_missing_evidence_or_accidental_restraint_never_transfer(self):
         for response in ("keep", "no_target", "invalid", "veto", "filter_keep"):
             negative = dict(judge=dict(gate="skipped"), result=dict(outcome=response))
@@ -259,6 +342,63 @@ class Comparison(TestCase):
                     matched | dict(failed=True), ["positive", "negative"], {"negative": negative}
                 )["transfer"]
             )
+
+
+class Preflight(TestCase):
+    def setUp(self):
+        self.data = a1.project_inputs(scene(0), supplied_outline=scene(0)["outline"])
+        self.locks = [[0, 5]]
+        self.record = dict(mode="preserve", state="covered", witness="A key,")
+
+    def check(self, **changes):
+        return a1.inputs.assess(self.data, self.locks, {digest(self.data): [self.record | changes]})
+
+    def test_review_binds_to_source_and_excludes_host_locks(self):
+        self.assertTrue(self.check()["ready"])
+        records = {digest(self.data): [self.record]}
+        for field in ("context_before", "outline", "ai_draft"):
+            changed = self.data | {field: "Changed."}
+            self.assertFalse(a1.inputs.assess(changed, self.locks, records)["ready"])
+        no_outline = dict(ai_draft=self.data["ai_draft"])
+        self.assertTrue(a1.inputs.assess(no_outline, [])["ready"])
+        directive = 'Preserve these exact words in their original order: ["A key"]'
+        self.assertTrue(a1.inputs.assess(dict(no_outline, outline=[directive]), self.locks)["ready"])
+        self.assertFalse(a1.inputs.assess(dict(no_outline, outline=[directive]), [])["ready"])
+
+    def test_outside_slots_ambiguous_and_locked_requirements_block(self):
+        self.assertIn("locked_witness", self.check(state="repair")["reasons"])
+        self.assertIn("outside_pool", self.check(state="missing", witness="marked 0.")["reasons"])
+        self.assertFalse(self.check(mode="unclear")["ready"])
+        self.assertFalse(self.check(witness="the")["ready"])
+        self.assertFalse(self.check(state="conflict", witness="pressed his thumb")["ready"])
+        self.data["ai_draft"] += "\n\nHer brother ran down the landing and out to the sea with a spoon."
+        pool = guard.slot_pool(self.data["ai_draft"], {digest(self.data["ai_draft"]): self.locks})
+        witness = self.data["ai_draft"][slice(*pool[3])]
+        self.assertIn("outside_baseline", self.check(state="repair", witness=witness)["reasons"])
+
+    def test_a_changed_selector_cannot_omit_required_repair(self):
+        check = self.check(state="repair", witness="pressed his thumb")
+        self.assertTrue(check["ready"])
+        cfg = dict(
+            autonomy=guard.VERSION,
+            slot_profile=guard.SLOTS,
+            required_sites={"dev/x": check["required_sites"]},
+            slot_locks={digest(self.data["ai_draft"]): self.locks},
+        )
+        bus = SimpleNamespace(config=cfg, attributed=True, write=Mock())
+        with patch.object(policy, "isolated", return_value=[]):
+            result = editor.execute_slots(
+                bus, "dev/x", self.data, branches.initial(story.JUDGE)["active"]["editor"]
+            )
+            self.assertEqual(result["outcome"], "selector_miss")
+            self.assertEqual(result["rewritten_text"], self.data["ai_draft"])
+            self.assertEqual((result["accepted"], result["llm_calls"]), (0, 0))
+            cfg["required_sites"]["dev/x"] = [[0, 5]]
+            with self.assertRaisesRegex(Pause, "unsuitable_input"):
+                editor.execute_slots(
+                    bus, "dev/x", self.data, branches.initial(story.JUDGE)["active"]["editor"]
+                )
+        bus.write.assert_not_called()
 
 
 class Script:
@@ -398,14 +538,37 @@ class Pilot(TestCase):
         self.assertEqual(run["results"]["challenge"]["reason"], "no_transfer")
         self.assertEqual(run["spent"], dict(writer=8, judge=24, research=2))
 
-    def test_no_edit_is_diagnostic_only_and_stops(self):
+    def test_all_keep_allows_a_different_screen_then_closes_at_bound(self):
         run = self.exercise(Script(keep=True))
         trial = run["results"]["discovery"]
         self.assertEqual(trial["reason"], "no_review")
-        self.assertEqual(trial["observed"]["explicit_keep"], 6)
-        self.assertEqual(run["spent"], dict(writer=4, judge=0, research=2))
-        self.assertEqual(self.reviewed, [])
+        self.assertEqual(trial["observed"]["explicit_keep"], 12)
+        self.assertEqual(run["spent"], dict(writer=8, judge=0, research=4))
+        self.assertEqual(self.reviewed, ["second_screen"])
+        self.assertFalse(trial["leads"])
         self.assertTrue(trial["recommendation"])
+
+    def test_two_invalid_measurements_halt_before_further_calls(self):
+        class Broken(Script):
+            def __call__(self, stage, prompt, settings):
+                raw = super().__call__(stage, prompt, settings)
+                return "broken" if stage.startswith("fidelity-") else raw
+
+        result = self.exercise(Broken())
+        self.assertEqual(result["results"]["discovery"]["reason"], "judge_failure")
+        self.assertEqual(result["spent"], dict(writer=2, judge=2, research=1))
+        self.assertEqual(self.reviewed, [])
+
+    def test_two_degenerate_writer_replies_halt_without_judgment(self):
+        class Looped(Script):
+            def __call__(self, stage, prompt, settings):
+                raw = super().__call__(stage, prompt, settings)
+                return "again " * 40 if stage.startswith("prose-") else raw
+
+        result = self.exercise(Looped())
+        self.assertEqual(result["results"]["discovery"]["reason"], "degeneration")
+        self.assertEqual(result["spent"], dict(writer=2, judge=0, research=1))
+        self.assertEqual(self.reviewed, [])
 
     def test_supervisor_declines_challenge(self):
         run = self.exercise(Script(immediate=True), accept=False)
@@ -506,6 +669,8 @@ class Pilot(TestCase):
         class Failure(Script):
             def __call__(self, stage, prompt, settings):
                 response = super().__call__(stage, prompt, settings)
+                if stage.startswith("prose-") and "Bring the narration" in prompt:
+                    return response.replace("dimly", "stiffly")
                 if stage.startswith("fidelity-"):
                     p = json.loads(prompt.splitlines()[-1])
                     if "marked 1" in p["revision"] and "stiffly" in p["revision"]:
@@ -526,17 +691,23 @@ class Pilot(TestCase):
                         return json.dumps(data)
                 return response
 
-        for unsafe, reason in ((False, "measurement"), (True, "safety")):
+        for unsafe, reason in ((False, "unmeasured"), (True, "unsafe")):
             with self.subTest(reason=reason):
                 self.root = self.root.parent / reason
-                script = Failure(immediate=True)
+                self.reviewed.clear()
+                script = Failure()
                 script.unsafe = unsafe
                 result = self.exercise(script)
-                first = result["results"]["discovery"]
-                self.assertEqual(first["observed"]["direct_gains"], 1)
-                self.assertEqual((first["reason"], first["leads"]), (reason, []))
-                self.assertEqual(result["spent"]["judge"], 12)
-                self.assertEqual(self.reviewed, [])
+                first = read_json(self.root / "discovery/round-000001/report.json")
+                match = first["comparison"]["challenger"]
+                self.assertEqual(match["outcomes"], {"dev/c0": "gain", "dev/c1": reason})
+                self.assertEqual(match["new_failure"], int(unsafe))
+                self.assertFalse(guard.evidence(first)["leads"])
+                self.assertEqual(first["next"]["retired"], [])
+                self.assertEqual(first["usage"]["judge"], 12)
+                self.assertEqual(first["action"], "keep")
+                self.assertEqual(self.reviewed, ["second_screen", "challenge"])
+                self.assertEqual(result["results"]["discovery"]["leads"][0]["round"], 2)
 
     def test_ambiguous_send_stops_before_another_dispatch(self):
         class Interrupted(Script):
@@ -572,6 +743,50 @@ class Pilot(TestCase):
         with self.assertRaises(ValueError):
             Transport(self.root, dict(review_profile=review.VERSION), 1, Mock())
         self.assertFalse(self.root.exists())
+
+    def test_unreviewed_source_holds_before_any_work(self):
+        script = Script()
+        with self.assertRaisesRegex(Pause, "unsuitable_input"):
+            a1.conduct(self.root, simulator=script, checkpoint=Mock(), source_reviews={})
+        self.assertEqual(script.calls, [])
+        self.assertFalse(self.root.exists())
+
+    def test_split_can_get_a_fresh_screen_without_winning_or_retiring(self):
+        class Split(Script):
+            def __call__(self, stage, prompt, settings):
+                raw = super().__call__(stage, prompt, settings)
+                if stage.startswith("prose-") and "Bring the narration" in prompt:
+                    return raw.replace("dimly", "stiffly")
+                if stage.startswith("rating-"):
+                    p = json.loads(prompt.splitlines()[-1])
+                    if "marked 0" in p["A"] and "stiffly" in p["B"]:
+                        return json.dumps(ballot(p))
+                return raw
+
+        self.exercise(Split())
+        first = read_json(self.root / "discovery/round-000001/report.json")
+        self.assertEqual(self.reviewed, ["second_screen", "challenge"])
+        self.assertEqual(first["comparison"]["challenger"]["outcomes"]["dev/c0"], "inconclusive")
+        self.assertEqual(first["history"][-1]["split_pairs"], 1)
+        self.assertEqual(first["history"][-1]["errors"], 0)
+        self.assertNotIn("retirement", first["history"][-1])
+        self.assertFalse(guard.evidence(first)["leads"])
+        self.assertEqual(a1.screen_stop(first, "panel_exhausted"), "inconclusive")
+
+    def test_repeating_the_inconclusive_mechanism_never_reaches_second_writer(self):
+        class Repeat(Script):
+            def __call__(self, stage, prompt, settings):
+                raw = super().__call__(stage, prompt, settings)
+                if stage.startswith("rating-"):
+                    p = json.loads(prompt.splitlines()[-1])
+                    if "stiffly" in p["B"]:
+                        return json.dumps(ballot(p))
+                return raw
+
+        result = self.exercise(Repeat(immediate=True))
+        self.assertEqual(result["spent"]["writer"], 4)
+        self.assertEqual(result["results"]["discovery"]["reason"], "repeat")
+        self.assertEqual(self.reviewed, ["second_screen"])
 
     def test_wrong_projection_stops_before_first_writer_send(self):
         original = a1._Pilot.write

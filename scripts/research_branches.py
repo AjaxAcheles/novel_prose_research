@@ -41,6 +41,8 @@ def propose(bus, index, state, lessons, *, opportunity=None):
         retired_untested=state.get("retired_untested", [])[-12:],
         instructions=INSTRUCTIONS,
     )
+    if state.get("paused"):
+        view["paused"] = state["paused"][-12:]
     if bus.config.get("pilot"):
         from scripts.research_pilot_local import propose as local_propose
         return local_propose(bus,index,state,lessons,opportunity=opportunity)
@@ -174,7 +176,7 @@ def validate_proposal(bus, state, data):
             if bus.config.get("watch") and not check_program(bus,choice):
                 continue
             changes = {key: num for key, num in choice.items() if base[key] != num}
-            if direction(base, changes) not in state["retired"]:
+            if direction(base, changes) not in state["retired"] + state.get("paused", []):
                 choices[value if k == "paradigm" else k] = choice
     if len(choices) > 8:
         raise ValueError("Too many choices")
@@ -380,7 +382,33 @@ def compare(left, right):
     )
 
 
-def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=False):
+def _track(new, token, name, arms, rows, result, history, sources):
+    """One implementation relative to one actual comparator. No text enters the record."""
+    from scripts.research_stops import observation, assess_implementation
+
+    prior = new.setdefault("implementation_evidence", {}).setdefault(token, {})
+    base = rows["base"]
+    for task, row in rows[name].items():
+        work, scene = sources.get(task, ("unknown", task))
+        outcome = result.get("outcomes", {}).get(task)
+        if outcome is None:
+            # Legacy guarded scores have no direct matched reading. Never use
+            # absent pairwise evidence to conclude literary futility.
+            outcome = "unsafe" if row["judge"]["gate"] == "fidelity" else "unmeasured"
+        item = observation(work, scene, base[task], row, outcome)
+        if item["opportunity"]:
+            prior.setdefault(item["scene"], item)
+    assessment = assess_implementation(prior.values(), multi_work=len({w for w,_ in sources.values()}) > 1)
+    assessment["lever"] = sorted(k for k,v in arms[name].items() if v != arms["base"].get(k))
+    assessment["operation"] = [arms[name].get("paradigm", "slots"), arms[name]["instruction"]]
+    result["implementation"] = assessment
+    for h in history:
+        if h["arm"] == name:
+            h["implementation"] = assessment
+    return assessment["technique_action"]
+
+
+def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=False, provenance=None):
     from copy import deepcopy
 
     new = deepcopy(state)
@@ -396,14 +424,27 @@ def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=
     # A missing comparison is not a literary loss. Keep only demonstrated
     # harm on the hard exclusion list. Still report abstention to the policy.
     for name, result in outcomes.items():
-        if name == "monitor" or result["research"]:
+        if name == "monitor":
             continue
         patch = {k:v for k,v in arms[name].items() if arms["base"][k]!=v}
         token = direction(arms["base"],patch)
-        proven = any(r.get("control_regression") for r in rows[name].values()) or (
-            result["new_failure"] > 0 if attributed
-            else any(r["judge"]["gate"] == "fidelity" for r in rows[name].values())
-        )
+        if not confirmation and (attributed or provenance is not None):
+            technique = _track(new, token, name, arms, rows, result, history, provenance or {})
+            if technique not in ("retire_implementation", "pause_implementation"):
+                continue
+            result.update(blocked=True, research=False)
+            category = "retired" if technique == "retire_implementation" else "paused"
+            if token not in new.setdefault(category, []):
+                new[category].append(token)
+            for h in history:
+                if h["arm"] == name:
+                    h["retirement" if category == "retired" else "pause"] = result["implementation"]["reason"]
+            continue
+        if result["research"]:
+            continue
+        # Preserve the pre-registered legacy and confirmation rules for their original studies.
+        proven = any(r.get("control_regression") or r["judge"]["gate"] == "fidelity"
+                     for r in rows[name].values())
         if proven or not result["failed"] and (result["harm"] or result["gain"]<0):
             category = "retired_harm"
             if token not in new["retired"]:
@@ -449,6 +490,7 @@ def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=
         a
         for a, r in outcomes.items()
         if a != "monitor"
+        and not r.get("blocked")
         and (not confirmation or a == "challenger")
         and r["gain"] >= 2
         and not r["harm"]
@@ -498,6 +540,14 @@ def advance(state, arms, rows, plan, history, confirmation=False, *, attributed=
             )
             return new, "explore", "research_gain", outcomes
     primary = outcomes["challenger"]
+    if "implementation" in primary:
+        assessment = primary["implementation"]
+        action = {"pause_implementation": "pause_arm", "retire_implementation": "retire",
+                  "defer": "defer"}.get(assessment["technique_action"], "keep")
+        reason = assessment["reason"] if action != "keep" else (
+            "revision_rejected" if primary["harm"] else
+            "withheld" if primary["failed"] or primary.get("blocked") else "insufficient_gain")
+        return new, action, reason, outcomes
     lose = primary["failed"] or primary["gain"] < 0
     if "monitor" not in rows:
         new["losses"] = state["losses"] + 1 if lose else 0

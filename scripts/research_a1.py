@@ -9,11 +9,13 @@ from pathlib import Path
 from scripts import research_a1_review as review
 from scripts import research_autonomy as guard
 from scripts import research_editor as editor
+from scripts import research_input_review as inputs
 from scripts import research_loop as loop
 from scripts import story_contract as story
 from scripts.prose_common import ROOT, InvalidModelReply, read_json, write_json
 from scripts.research_cases import digest, local, project_inputs
 from scripts.research_ledger import transaction
+from scripts.research_stops import StopPolicy
 from scripts.research_transport import Pause
 from scripts.sealed_exclusion import PIN, Exclusion
 
@@ -79,7 +81,7 @@ def _source(folder, spec, k):
     return content.decode().removesuffix("\n")
 
 
-def proposal():
+def proposal(*, source_reviews=None):
     """Read only the six previously registered synthetic settings. No providers."""
     old, scenes, prompts = _bound_files()
     panels = old["discovery_panels"] + [old["challenge"]["panel"]]
@@ -117,6 +119,7 @@ def proposal():
         dispatchable=False,
         authorized_calls=0,
     )
+    plan["suitability"] = inputs.panel(scenes, plan["locks"], source_reviews)
     return plan, scenes
 
 
@@ -141,6 +144,7 @@ def _phase(plan, scenes, phase, offline, frozen):
         interval=0,
         first="auto",
         slot_locks=locks,
+        required_sites={t: plan["suitability"][t]["required_sites"] for t in tasks},
         index=PIN,
         code=plan["code"],
         track="synthetic-a1",
@@ -155,6 +159,35 @@ def _phase(plan, scenes, phase, offline, frozen):
         restraint_task=tasks[-1] if frozen else None,
     )
     return config, tasks
+
+
+def screen_stop(report, boundary, frozen=False):
+    """Pure decision shared by the live supervisor and counterfactual replay."""
+    # An editorial outcome can block a lead. The campaign stops only at a
+    # registered boundary or on a system fault, even if *every* revision failed.
+    if boundary not in (None, "panel_exhausted", "challenge", "confirmation_unavailable"):
+        return boundary
+    matched = report["comparison"]["challenger"]
+    if any(h.get("control_regression") for h in report["history"]):
+        return "control_regression"
+    health = StopPolicy.DISCOVERY.decide(
+        "keep",
+        degenerations=sum(h.get("degeneration", 0) for h in report["history"]),
+        invalid_measurements=sum(h.get("invalid_measurements", 0) for h in report["history"]),
+    )
+    if health.stop_campaign:
+        return health.stop_campaign
+    if frozen:
+        return "transfer" if matched["transfer"] else "no_transfer"
+    if boundary != "panel_exhausted":
+        return boundary
+    if not any(h["applied_edits"] for h in report["history"]):
+        return "no_review"
+    if matched["failed"] and "unmeasured" in matched["outcomes"].values():
+        return "measurement"
+    if boundary == "panel_exhausted" and "inconclusive" in matched["outcomes"].values():
+        return "inconclusive"
+    return boundary
 
 
 class _Pilot(guard.GuardedTransport):
@@ -271,17 +304,13 @@ class _Pilot(guard.GuardedTransport):
         if not self.screened:
             return reason
         report = self.screened[-1]
-        matched = report["comparison"]["challenger"]
-        if self.frozen:
-            return "transfer" if matched["transfer"] else "no_transfer"
-        if matched["harm"] and matched["new_failure"]:
-            return "safety"
-        if not any(h["applied_edits"] for h in report["history"]):
-            return "no_review"
-        if matched["failed"] and "unmeasured" in matched["outcomes"].values():
-            return "measurement"
-        if reason is None and self.checkpoint("second_screen", report["receipt"]) is not True:
-            return "operator"
+        reason = screen_stop(report, reason, bool(self.frozen))
+        if reason is None:
+            spent = self.usage()
+            if any(spent.get(k, 0) + n > self.config["caps"][k] for k, n in SCREEN.items()):
+                return "budget"
+            if self.checkpoint("second_screen", report["receipt"]) is not True:
+                return "operator"
         return reason
 
 
@@ -304,13 +333,13 @@ def _freeze_lead(bus, result):
     return dict(arms=arms, lever=report["lever"], receipt=lead["report"])
 
 
-def conduct(root, *, checkpoint, simulator=None, approved_plan=None):
+def conduct(root, *, checkpoint, simulator=None, approved_plan=None, source_reviews=None):
     """One supervised invocation under a trusted caller's separate, explicit grant.
 
     The digest binds that caller's grant to a particular plan. It is not proof of
     consent. There is deliberately no CLI flag, environment switch or auto-resume.
     """
-    plan, scenes = proposal()
+    plan, scenes = proposal(source_reviews=source_reviews)
     offline = simulator is not None
     if not callable(checkpoint):
         raise TypeError("Supervisor required")
@@ -319,6 +348,11 @@ def conduct(root, *, checkpoint, simulator=None, approved_plan=None):
             raise ValueError("Mixed authorization")
     elif approved_plan != digest(plan) or root != local(ROOT, "runs/rewrite-research/" + CAMPAIGN):
         raise ValueError("Separate live approval required")
+    checks = plan["suitability"]
+    if set(checks) != {t for p in plan["panels"] for t in p} or not all(
+        item["ready"] is True for item in checks.values()
+    ):
+        raise Pause("unsuitable_input")
     if (root.parent / "STOP").exists() or root.is_symlink():
         raise Pause("operator")
     # Exclusive creation makes the common clock and all subcaps single-use,
