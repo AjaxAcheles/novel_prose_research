@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<title>Reading room · Private edition</title>
+<style>
+:root{color-scheme:light;--bg:#f5f3ed;--paper:#fffefa;--ink:#252c2a;--muted:#646961;--line:#dcded4;--accent:#1b6053;--on:#fff;--soft:#e1eee6;--red:#a5452d;--mark:#f3deaa;--type:20px;--book:Georgia,'Charter','Times New Roman',serif;--ui:system-ui,-apple-system,sans-serif}
+:root[data-mode=dark]{color-scheme:dark;--bg:#181c1c;--paper:#222827;--ink:#f1ecdd;--muted:#b5bcb3;--line:#3d4744;--accent:#9dddc5;--soft:#23463f;--on:#14241f;--red:#ffa681;--mark:#635332}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);margin:0;font:15px/1.5 var(--ui)}button,a,textarea,input,select{font:inherit;color:inherit}textarea{font-family:var(--ui)}button{cursor:pointer;background:none;border:1px solid var(--line);padding:8px 14px;border-radius:9px;font-weight:500;transition:background .1s}button:hover:not(:disabled),summary:hover{background:var(--soft);color:var(--accent)}button.active,button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 .5px var(--accent)}:focus-visible{outline:3px solid var(--red);outline-offset:3px}button:disabled{opacity:.42;cursor:default}.primary{background:var(--accent);color:var(--on);border-color:var(--accent);padding:10px 21px}.small{font-size:13px}.muted,small{color:var(--muted)}.flag{letter-spacing:.15em;text-transform:uppercase;font-size:11px;font-weight:700;color:var(--accent)}.bar{background:var(--paper);border-bottom:1px solid var(--line)}.wrap{width:min(1200px,94%);margin:auto}.row,.tools,.brand{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.row{justify-content:space-between}.mast{min-height:70px;padding:12px 0}.brand{font:24px var(--book);letter-spacing:-.45px}.brand svg{color:var(--accent);width:32px}.brand small{font:12px var(--ui);border-left:1px solid var(--line);margin-left:8px;padding-left:16px}.tools button,.segments button{font-size:13px}.segments{display:inline-flex;border:1px solid var(--line);border-radius:10px;padding:3px;background:var(--paper);gap:3px}.segments button{border:0;padding:6px 11px;box-shadow:none;border-radius:7px}.segments button.active{background:var(--soft);color:var(--accent)}
+main{padding:26px 0 12px}h1,h2,h3,p{margin:0}h1,h2{font:normal clamp(28px,3.1vw,42px)/1.14 var(--book);letter-spacing:-.03em}h2{font-size:25px}h3{font-size:15px}p+p{margin-top:12px}.passline{display:flex;align-items:center;gap:15px;color:var(--muted);font-weight:500;font-size:13px}.passline b{color:var(--accent)}.passline span{color:var(--line)}.track{display:flex;gap:5px;flex:1;min-width:160px;max-width:550px}.track button{border:0;height:24px;border-radius:0;padding:7px 0;flex:1}.track button:before{content:"";display:block;background:var(--line);height:5px;border-radius:5px}.track .done:before{background:var(--accent)}.track .now:before{background:var(--red);height:8px;margin-top:-2px}.track button:hover{background:transparent}.spreadhead{margin:18px 0 6px;align-items:end}.sub{color:var(--muted);font-size:14px;margin:6px 0 16px}.paper{background:var(--paper);border:1px solid var(--line);border-radius:15px;box-shadow:0 4px 16px #20281e04}
+.stage{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}.stage.single{grid-template-columns:minmax(0,1fr);max-width:850px;margin:auto}
+.page{padding:22px clamp(22px,2.85vw,40px) 30px;min-width:0}.pagehead{display:flex;align-items:center;gap:10px;padding-bottom:15px;color:var(--accent);font-weight:600;font-size:13px;border-bottom:1px solid var(--line);margin-bottom:18px}.letter{font:22px var(--book);text-align:center;width:35px;line-height:35px;border-radius:50%;background:var(--soft)}.bodytext{font:var(--type)/1.63 var(--book);white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:.002em;hyphens:none}.page .bodytext{max-width:69ch;margin:auto}.site{scroll-margin-top:103px}.site .tag{display:inline-block;vertical-align:.18em;font:600 12px/20px var(--ui);padding:0 6px;color:var(--accent);background:var(--soft);border:1px solid var(--accent);border-radius:5px;margin-right:6px;user-select:none}mark{padding:1px 0;background:var(--mark);color:var(--ink);border-radius:3px}.gap{display:block;text-align:center;color:var(--muted);font:italic 14px/1.5 var(--book);margin:16px auto;letter-spacing:.02em}
+details{margin:14px 0}summary{cursor:pointer;font-size:14px;color:var(--accent);font-weight:550;list-style:none}summary:before{content:"+";display:inline-block;width:20px;font:18px var(--book)}details[open]>summary:before{content:"−"}.prelude{border-block:1px solid var(--line);margin:0 0 16px}.prelude summary{padding:10px 4px}.prelude .bodytext{padding:16px 28px 26px;max-width:76ch;margin:auto}.switch{display:flex;justify-content:center;position:sticky;top:7px;z-index:2;margin-bottom:9px}.switch .segments{box-shadow:0 2px 14px #253a351c}.switch button{min-width:110px}
+.responses{margin-top:18px;padding:24px clamp(20px,2.6vw,36px)}.responses h2{margin-top:4px}.options{display:flex;flex-wrap:wrap;gap:8px}.options button{font-size:14px;display:flex;gap:9px;align-items:center;justify-content:center;line-height:1.35;min-height:40px}.options button[aria-pressed=true]:after{content:"✓";font-size:13px}.options .hot{color:var(--muted);font-size:11px;line-height:16px;padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--paper)}.question{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;margin:18px 0;flex-wrap:wrap}.question .title{font-size:14px;font-weight:600}.question .title small{display:block;font-size:12px;font-weight:400;max-width:45ch;margin-top:4px}.question+.question{border-top:1px solid var(--line);padding-top:16px}.question:last-child{margin-bottom:4px}.question.missing .title{color:var(--red)}.question{scroll-margin-top:90px}.note{width:100%;display:block;padding:12px 16px;min-height:86px;resize:vertical;border:1px solid var(--line);border-radius:9px;background:var(--bg);margin-top:10px}.bottom{padding:18px 0 28px;gap:16px}.fine{color:var(--muted);font-size:12px;text-align:center;margin:4px auto 28px;max-width:80ch}.warn{color:var(--red)!important}.minor{border:none;padding-inline:6px;font-size:13px;color:var(--muted)}.desktop{display:inline}.standalone{max-width:680px;margin:48px auto;padding:clamp(24px,5vw,56px)}.standalone h1{margin:16px 0 18px}.standalone .tools{margin-top:22px}.standalone p{font-size:16px;color:var(--muted)}dialog{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:25px;width:min(92vw,540px);max-height:90vh}dialog::backdrop{background:#131f1f65}dialog p{font-size:14px}dialog h2{margin-bottom:12px}.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:7px;margin:18px 0}.slots .done{color:var(--accent)}.status{font-size:12px;color:var(--muted)}.help li{margin:.65em 0}.tools .zoom{padding:5px 8px;font-size:16px;font-family:var(--book)}.line{height:1px;background:var(--line);margin:20px 0}label input{accent-color:var(--accent)}[hidden]{display:none!important}
+@media(max-width:830px){.brand small,.desktop{display:none}.options{gap:7px}.options button{font-size:13px}.options .hot{display:none}.mast{gap:6px;min-height:0}.brand{font-size:20px}.track{max-width:none;order:3;flex-basis:100%}main{padding-top:16px}.spreadhead{margin-top:12px}.sub{margin:10px 0 14px}.tools{gap:6px}.page{padding:16px 19px 24px}.standalone{margin:22px auto}.pagehead{padding-bottom:10px;margin-bottom:11px}.stage{gap:9px}.status{font-size:11px}.tools button{padding:7px 9px}.bodytext{line-height:1.55}.bottom{position:sticky;bottom:0;background:var(--bg);z-index:2;padding:11px 0}.bottom .status{display:none}}
+@media(max-width:620px){.mast>.tools{width:100%;justify-content:space-between}.mast .status{position:absolute;right:3%;top:20px}.mast button{padding:7px 8px}.options button{flex:1 1 auto;padding:8px 10px}.tools button{font-size:12px}.question{display:block}.question .options{margin-top:9px}.stage:not(.single) .page{padding:12px}.stage:not(.single) .bodytext{font-size:calc(var(--type) * .84)}.responses{padding:17px}.stage:not(.single) .pagehead{font-size:11px}.passline{gap:6px;font-size:12px}.bottom{gap:5px}.bottom button{font-size:13px;padding:9px}.pagehead{gap:5px}}
+</style>
+</head>
+<body>
+<header class="bar"><div class="wrap mast row">
+<div class="brand"><svg viewBox="0 0 36 32" fill="none" aria-hidden="true"><path d="M18 9Q11 3 2 5V26Q10 24 18 29Q26 24 34 26V5Q25 3 18 9V29M6 9Q10 9 14 11M6 14Q10 14 14 16M6 19Q10 19 14 21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M24 1H30V17L27 14L24 17Z" fill="currentColor"/></svg> Reading room <small>Private edition</small></div>
+<div class="tools"><span id="saved" class="status" role="status"></span>
+<div class="segments"><button type="button" class="zoom" id="shrink" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" id="grow" class="zoom" title="Larger text" aria-label="Larger text">A+</button></div>
+<button id="theme">Dark</button><button id="help">Guide</button><button id="files">Backups</button></div>
+</div></header>
+<main class="wrap" id="app"></main>
+<div id="notice" class="fine" role="status"></div>
+<dialog id="modal"><div class="row"><h2 id="dialogtitle"></h2><button class="minor" id="close" aria-label="Close">Close ×</button></div><div id="dialogbody"></div></dialog>
+<input id="loadFile" type="file" accept=".json" hidden>
+<script id="packet" type="application/json">%%DECK%%</script>
+<script>
+'use strict';
+const $=q=>document.querySelector(q),app=$('#app'),root=document.documentElement;
+const data=JSON.parse($('#packet').textContent), cards=data.cards, N=cards.length, storageKey='local-reading-room-v1-'+data.edition;
+const initial=()=>({version:1,edition:data.edition,stage:1,index:0,answers:{},size:matchMedia('(max-width:620px)').matches?18:20,dark:matchMedia('(prefers-color-scheme:dark)').matches,sequential:matchMedia('(max-width:780px)').matches,highlight:true});
+let s=initial(),sides=null,side='A',expanded=false,storageOK=true,comments=false;
+function statusLabel(){
+ $('#saved').textContent=storageOK?'✓ Saved locally':'Save a backup';
+ $('#saved').classList.toggle('warn',!storageOK)
+}
+function checkSession(a){
+ if(!a||a.version!==1||a.edition!==data.edition||!Number.isInteger(a.index)||a.index<0||a.index>=N||![1,2,3].includes(a.stage)||typeof a.answers!=='object'||!a.answers||!Number.isInteger(a.size)||a.size<15||a.size>31)throw Error();
+ for(let k of Object.keys(a.answers)){
+  if(!cards.find(x=>x.id===k)||!a.answers[k]||typeof a.answers[k]!=='object')throw Error();
+  const z=a.answers[k]; if(z.sites!==undefined&&!Array.isArray(z.sites))throw Error();
+ }
+ if(a.stage>1 && !cards.every(c=>blindDone(a.answers[c.id])&&a.answers[c.id].first))throw Error();
+ return a
+}
+function save(){
+ try{localStorage.setItem(storageKey,JSON.stringify(s));storageOK=true}catch{storageOK=false}
+ statusLabel()
+}
+function setTheme(){root.dataset.mode=s.dark?'dark':'light';root.style.setProperty('--type',s.size+'px');$('#theme').textContent=s.dark?'Light':'Dark'}
+function el(t,c,content){const e=document.createElement(t); if(c)e.className=c;if(content!==undefined)e.textContent=content;return e}
+function btn(label,fn,cls=''){const b=el('button',cls,label);b.type='button';b.onclick=fn;return b}
+function box(title,body){
+ $('#dialogtitle').textContent=title;$('#dialogbody').replaceChildren(body);if(!$('#modal').open)$('#modal').showModal()
+}
+function closeModal(){$('#modal').close()}
+function inform(msg){$('#notice').textContent=msg}
+const current=()=>cards[s.index], record=()=>s.answers[current().id]??={};
+const blindDone=z=>Boolean(z&&z.preference&&z.size);
+const needsSite=z=>['edit','both','repaired'].includes(z.cause);
+function required(z){
+ return s.stage===1?['preference','size']:['story','cause',...(needsSite(z)?['sites','axis']:[]),'voice','continuity','cost',...(z.cost&&z.cost!=='none'?['accept']:[]),'decision']
+}
+function has(z,key){return key==='sites'?!!z.sites?.length:!!z[key]}
+function finished(c){
+ const z=s.answers[c.id]||{};return s.stage===1?blindDone(z):Boolean(z.first&&z.reviewed&&required(z).every(k=>has(z,k)))
+}
+function tally(){return cards.filter(finished).length}
+function go(i){s.index=(i+N)%N;side='A';expanded=false;save();draw();scrollTo(0,0)}
+function progress(){
+ const div=el('div','row'),pass=el('div','passline');
+ pass.append(el(s.stage===1?'b':'div','','01  First read'),el('span','','/'),el(s.stage===2?'b':'div','','02  Story check'));
+ const track=el('nav','track');track.setAttribute('aria-label','Go to pair');
+ cards.forEach((c,i)=>{const b=btn('',()=>go(i),(i===s.index?'now ':'')+(finished(c)?'done':''));b.title='Pair '+(i+1)+(finished(c)?' · Done':'');b.setAttribute('aria-label',b.title);track.append(b)});
+ div.append(pass,track,btn(tally()+' of '+N+' complete  ▾',jump,'minor'));
+ $('#progress').replaceChildren(div)
+}
+function jump(){
+ const grid=el('div','slots');
+ cards.forEach((c,i)=>grid.append(btn((i+1)+(finished(c)?' ✓':''),()=>{closeModal();go(i)},(finished(c)?'done ':'')+(s.index===i?'active':''))));
+ box('Jump to a pair',grid)
+}
+function segment(labels,selected,fn){
+ const group=el('div','segments');labels.forEach(([label,key])=>{let b=btn(label,()=>fn(key),key===selected?'active':'');b.setAttribute('aria-pressed',key===selected);group.append(b)});return group
+}
+
+
+function sharedGap(p,t,k){
+ const parts=Array.from(t.matchAll(/\S+/g)),amount=24;
+ if(!expanded&&parts.length>(k===1?2:1)*amount+6){
+  if(k!==0)p.append(t.slice(0,parts[amount].index).trimEnd());
+  p.append(el('span','gap',k===0?'…':k===1?'· · ·':'…'));
+  if(k!==2)p.append(t.slice(parts.at(-amount).index));return
+ }
+ p.append(t)
+}
+function page(which){
+ const c=current(),card=el('article','page paper'),top=el('div','pagehead'),p=el('div','bodytext');
+ const reveal=s.stage===2;
+ top.append(el('span','letter',which),el('span','',reveal?(which===sides[c.id]?'Revision':'Original'):'Version '+which));
+ card.append(top,p);sharedGap(p,c.shared[0],0);
+ c.sites.forEach((duo,i)=>{
+  const span=el('span','site');
+  if(reveal)span.append(el('span','tag',i+1));
+  duo[which==='A'?0:1].forEach((t,k)=>{
+   if(k%2&&reveal&&s.highlight){const m=el('mark','',t||'∣');if(!t)m.title='Join';span.append(m)}
+   else span.append(t)
+  });
+  p.append(span);sharedGap(p,c.shared[i+1],i===c.sites.length-1?2:1)
+ });
+ return card
+}
+function renderPages(){
+ const b=$('#pages');b.replaceChildren();b.className='stage'+(s.sequential?' single':'');
+ $('#swap').replaceChildren();
+ if(s.sequential){
+  $('#swap').append(segment([['Version A','A'],['Version B','B']],side,v=>{side=v;renderPages()}));
+  b.append(page(side))
+ }else b.append(page('A'),page('B'));
+}
+function settings(){
+ const tools=el('div','tools'); tools.append(segment([['Side by side',false],['One at a time',true]],s.sequential,v=>{s.sequential=v;save();settings();renderPages()}));
+ tools.append(btn(expanded?'Focus on edits':'Full passage',()=>{expanded=!expanded;settings();renderPages()}));
+ if(s.stage===2)tools.append(btn(s.highlight?'Hide changes':'Highlight changes',()=>{s.highlight=!s.highlight;save();settings();renderPages()},s.highlight?'active':''));
+ $('#settings').replaceChildren(tools)
+}
+const options={
+ preference:[['A','A'],['B','B'],['Equal','equal'],['Both need work','both_bad'],['Unsure','unsure']],
+ size:[['Meaningful','meaningful'],['Slight','slight'],['Negligible','negligible'],['Unsure','unsure']],
+ story:[['Same meaning','same'],['Minor nuance','nuance'],['Consequential','consequential'],['Unclear','unsure']],
+ cause:[['No problem','none'],['New in revision','edit'],['Already present','existing'],['Both contribute','both'],['Revision fixes it','repaired'],['Unclear','unsure']],
+ axis:[['Who does what','agency'],['Knowledge or intent','mind'],['Time or cause','sequence'],['Amount or ownership','fact'],['Certainty or negation','scope'],['Viewpoint','viewpoint'],['Other','other'],['Unsure','unsure']],
+ voice:[['Better','better'],['Same','same'],['Worse','worse'],['Unsure','unsure']],
+ cost:[['None','none'],['Minor','minor'],['Material','material'],['Unsure','unsure']],
+ accept:[['Yes','yes'],['No','no'],['Unsure','unsure']],
+ decision:[['Use revision','edit'],['Keep original','keep'],['Either','either'],['Neither','neither'],['Unsure','unsure']]
+};options.continuity=options.voice;
+const titles={preference:'Which reads better?',size:'How much does the difference matter?',story:'How much does the story change?',cause:'Where does the problem come from?',sites:'Which change is responsible?',axis:'What is most affected?',voice:'Character and narrative voice',continuity:'Story continuity',cost:'How costly is the trade-off?',accept:'Is that trade-off acceptable?',decision:'Which version would you use?'};
+const hints={cause:'Include problems already present in the draft.',sites:'Select all that apply. Numbers match the passages above.',voice:'Compare the revision with the original.',continuity:'Consider facts, timing and what characters know.',cost:'For example, intimacy lost in a quicker line.'};
+function choices(){
+ const panel=$('#questions'),z=record(),focused=document.activeElement?.dataset?.option;
+ panel.replaceChildren();
+ for(let k of required(z)){
+  const row=el('div','question');row.id='q-'+k;row.setAttribute('role','group');row.setAttribute('aria-label',titles[k]);
+  const h=el('div','title',titles[k]);if(hints[k])h.append(el('small','',hints[k]));
+  const group=el('div','options'),list=k==='sites'?[...current().sites.map((_,i)=>['Change '+(i+1),i+1]),['Cannot locate','unknown']]:options[k];
+  list.forEach(([label,val],i)=>{
+   const b=btn(label,()=>{
+    const a=record();
+    if(k==='sites'){
+     let arr=(a.sites||[]).filter(x=>x!=='unknown');
+     a.sites=val==='unknown'?['unknown']:arr.includes(val)?arr.filter(x=>x!==val):arr.concat(val).sort();
+    }else a[k]=val;
+    if(!needsSite(a)){delete a.sites;delete a.axis}
+    if(a.cost==='none')delete a.accept;
+    if(s.stage===2)delete a.reviewed;
+    save();choices();progress();setNext()
+   });
+   b.dataset.option=k+'-'+i;
+   b.setAttribute('aria-pressed',k==='sites'?!!z.sites?.includes(val):z[k]===val);
+   if(k==='preference')b.append(el('span','hot',i+1));
+   group.append(b)
+  });row.append(h,group);panel.append(row)
+ }
+ if(focused)panel.querySelector('[data-option="'+focused+'"]')?.focus({preventScroll:true})
+}
+function setNext(){
+ let pending=cards.some((c,i)=>i!==s.index&&!finished(c));
+ $('#next').textContent=pending?'Next pair →':s.stage===1?'Finish first read →':'Finish review →';
+ $('#missing').textContent=required(record()).filter(k=>!has(record(),k)).length? 'Answer each question or choose Unsure.' : 'Ready to continue'
+}
+function next(){
+ const z=record(),incomplete=required(z).filter(k=>!has(z,k));
+ if(incomplete.length){
+  const field=$('#q-'+incomplete[0]);field.classList.add('missing');field.scrollIntoView({block:'center'});field.querySelector('button').focus({preventScroll:true});return
+ }
+ if(s.stage===2)z.reviewed=true;save();progress();
+ if(tally()===N){
+  if(s.stage===1){
+   const body=el('div');body.append(el('p','','Your first impressions are ready. Starting the second pass seals these choices and shows which text was revised. You can still change your final decisions.'));
+   const bar=el('div','tools');bar.style.marginTop='20px';bar.append(btn('Go back',closeModal),btn('Start story check',()=>{
+     closeModal();
+     for(let a of Object.values(s.answers))a.first={preference:a.preference,size:a.size};
+     s.stage=2;s.index=0;side='A';expanded=false;save();openPass()
+   },'primary'));body.append(bar);box('Ready for the reveal?',body)
+  }else{s.stage=3;save();draw();scrollTo(0,0)}
+  return
+ }
+ for(let k=1;k<=N;k++){let i=(s.index+k)%N;if(!finished(cards[i])){go(i);return}}
+}
+
+
+function endPage(){
+ const panel=el('div','standalone paper');
+ panel.append(el('div','flag','Both passes complete'),el('h1','','Thank you for reading.'),el('p','',N+' comparisons are complete. Save the final JSON in your private folder. The file contains choices and anonymous pair codes. Passage text is excluded.'));
+ const label=el('label','row');label.style.justifyContent='start';label.style.marginTop='20px';
+ const chk=el('input');chk.type='checkbox';chk.checked=comments;chk.onchange=()=>{comments=chk.checked};
+ label.append(chk,'Include my comments in the export');panel.append(label);
+ const buttons=el('div','tools');buttons.append(btn('Save final answers',()=>exportFile(true),'primary'),btn('Review answers',()=>{s.stage=2;s.index=0;side='A';expanded=false;save();openPass()}));panel.append(buttons);
+ panel.append(el('div','line'),el('p','small','Nothing is sent automatically. Tell the supervisor where you saved the completed file when you are ready for analysis.'));
+ app.append(panel)
+}
+function draw(){
+ setTheme();inform('');app.replaceChildren();
+ if(s.stage===3){endPage();return}
+ const c=current(),z=record();
+ const top=el('div');top.id='progress';app.append(top);progress();
+ const h=el('div','row spreadhead'),tools=el('div');tools.id='settings';
+ h.append(el('h1','','Pair '+String(s.index+1).padStart(2,'0')),tools);app.append(h);settings();
+ app.append(el('p','sub',s.stage===1?'Read for pleasure first. Decide without trying to identify the original. Identical stretches are shortened in this view.':'Check the revision against the original. Numbered passages mark each change. Look for effects elsewhere, too.'));
+ if(c.earlier){
+  const d=el('details','prelude');d.append(el('summary','','Read preceding context'),el('div','bodytext',c.earlier));app.append(d)
+ }
+ const swap=el('div','switch');swap.id='swap';const pages=el('div');pages.id='pages';app.append(swap,pages);renderPages();
+ const form=el('div','paper responses'),q=el('div');q.id='questions';
+ form.append(el('div','flag',s.stage===1?'First impression':'After the reveal'),el('h2','',s.stage===1?'Your reading':'Meaning and trade-offs'),q);
+ const d=el('details'),text=el('textarea','note');text.placeholder='A phrase that worked, a concern, or a reason for your choice…';text.maxLength=1500;text.setAttribute('aria-label','Private comments');
+ text.value=z.note||'';text.oninput=()=>{record().note=text.value;save()};
+ d.append(el('summary','',z.note?'Your private note':'Add a private note'),text);form.append(d);app.append(form);
+ const nav=el('div','row bottom'),nextButton=btn('Next pair →',next,'primary'),prevButton=btn('← Previous',()=>go(s.index-1));
+ prevButton.disabled=s.index===0;nextButton.id='next';const msg=el('div','status');msg.id='missing';
+ nav.append(prevButton,msg,btn('Come back later',()=>go(s.index+1),'minor'),nextButton);app.append(nav);
+ app.append(el('div','fine','Local only  ·  '+N+' pairs  ·  Two passes  ·  About 30–45 minutes'+(s.stage===1?'  ·  Keys 1–5 for preference, Enter to continue':'')+'  ·  ? for shortcuts'));
+ choices();setNext()
+}
+window.openSecondPass=manifest=>{
+ if(s.stage!==2||manifest.edition!==s.edition||!cards.every(c=>['A','B'].includes(manifest.sides[c.id])))return;
+ sides=manifest.sides;draw();scrollTo(0,0)
+};
+function openPass(){
+ if(s.stage===2&&!sides){
+  app.replaceChildren(el('div','standalone paper','Opening the second pass…'));
+  const lib=el('script');lib.src='./phase-two.js';
+  lib.onload=lib.onerror=()=>{if(!sides)app.replaceChildren(el('div','standalone paper','Place Read.html next to its matching phase-two.js file, then reload. Your first impressions are saved.'))};
+  document.head.append(lib)
+ }else draw()
+}
+async function exportFile(final){
+ if(final&&(s.stage!==3||tally()!==N))return;
+ const obj=JSON.parse(JSON.stringify(s));
+ if(final&&!comments)for(const v of Object.values(obj.answers))delete v.note;
+ const name=final?'Reading-room-final.json':'Reading-room-backup.json';
+ obj.submitted=final;
+ const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
+ try{
+  if('showSaveFilePicker' in window){
+   const file=await showSaveFilePicker({suggestedName:name,types:[{description:'Private answers',accept:{'application/json':['.json']}}]});
+   const handle=await file.createWritable();await handle.write(blob);await handle.close();
+   inform('Saved '+file.name+' on this device.');return
+  }
+ }catch(e){if(e.name==='AbortError')return}
+ const a=el('a');a.download=name;a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+ inform('Download requested. Check your local Downloads folder for '+name+'.')
+}
+$('#files').onclick=()=>{
+ let body=el('div');body.append(el('p','','Choices are saved in this browser on this device. Use the same file and browser to resume. Private browsing or clearing site data may erase them. Keep any exported files in a private, unsynced folder.'));
+ body.append(el('p','','A backup includes comments and is never treated as a submission. Loading a backup replaces this browser’s progress for this edition.'));
+ const row=el('div','tools');row.style.marginTop='16px';row.append(btn('Save backup',()=>{closeModal();exportFile(false)}),btn('Load backup',()=>$('#loadFile').click()));
+ body.append(row);box('Your private progress',body)
+};
+$('#loadFile').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return; e.target.value='';
+ try{
+  if(f.size>300000)throw Error();
+  const v=checkSession(JSON.parse(await f.text()));
+  if(s.stage>=2&&v.stage<2)throw Error();
+  if(!confirm('Replace this edition’s progress with the selected file?'))return;
+  s=v;side='A';expanded=false;delete s.submitted;closeModal();save();openPass()
+ }catch{alert('This file is invalid, belongs to another edition, or would undo a reveal.')}
+};
+$('#help').onclick=()=>{
+ const info=el('div','help');
+ const ul=el('ol');for(const t of [
+ 'Read A and B without guessing the source. Your first impressions stay editable until you finish all pairs and choose to reveal.',
+ 'The focused view shows the edited sentences in context. Ellipses indicate omitted shared text. Full passage restores it. Open preceding context to check continuity.',
+ 'In the second pass, judge the effect on story and voice. A problem may already exist in the draft. Choose the relevant numbered changes, or indicate uncertainty.',
+ 'You can revisit any pair using the progress bar. Finish by saving the final JSON file. Nothing leaves this browser automatically.'])ul.append(el('li','',t));
+ info.append(ul,el('p','small','Keys 1–5 select your first preference. Use ← and → to browse pairs, S to switch sides in single view, F for full text, H for highlights after reveal, and Enter to continue when no button has focus.'));
+ box('How to read',info)
+};
+$('#close').onclick=closeModal;
+$('#theme').onclick=()=>{s.dark=!s.dark;setTheme();save()};
+for(const [k,n] of [['#shrink',-1],['#grow',1]])$(k).onclick=()=>{s.size=Math.min(31,Math.max(15,s.size+n));setTheme();save()};
+document.addEventListener('keydown',e=>{
+ if($('#modal').open||e.metaKey||e.ctrlKey||e.altKey||['TEXTAREA','INPUT','SELECT'].includes(e.target.tagName))return;
+ if(e.key==='?'){$('#help').click();return}
+ if(s.stage===3||s.stage===2&&!sides)return;
+ if(e.key==='ArrowRight')go(s.index+1);
+ else if(e.key==='ArrowLeft')go(s.index-1);
+ else if(e.key==='Enter'&&e.target.tagName!=='BUTTON')next();
+ else if(s.stage===1&&/^[1-5]$/.test(e.key))$('[data-option="preference-'+(Number(e.key)-1)+'"]').click();
+ else if(e.key.toLowerCase()==='s'&&s.sequential){side=side==='A'?'B':'A';renderPages()}
+ else if(e.key.toLowerCase()==='f'){expanded=!expanded;settings();renderPages()}
+ else if(e.key.toLowerCase()==='h'&&s.stage===2){s.highlight=!s.highlight;settings();renderPages();save()}
+ else return;
+ e.preventDefault()
+});
+try{const saved=localStorage.getItem(storageKey);if(saved)s=checkSession(JSON.parse(saved));else save()}catch{storageOK=false}
+statusLabel();openPass()
+</script></body></html>
