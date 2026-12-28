@@ -178,9 +178,23 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     start = time.monotonic()
     # A hybrid must be able to discover weak sentences outside the seed regex.
     selection = recipe["selection"]
+    pilot = (
+        bus.config.get("autonomy") == "exploration-boundary-1"
+        and bus.config.get("slot_profile") == "ranked-three-v1"
+        and recipe.get("paradigm") == "slots"
+        and ranked is None
+    )
     if recipe.get("paradigm") == "hybrid" and selection == "baseline":
         selection = "broad"
-    original = ranked if ranked is not None else revision.request(**inputs, selection=selection)[0]
+    if pilot:
+        from scripts.research_autonomy import locks_intact, slot_pool
+
+        if selection != "baseline" or recipe.get("program") or recipe["calls"] != 1:
+            raise ValueError("Out-of-profile selector")
+        selection = bus.config["slot_profile"]
+        original = slot_pool(draft, bus.config.get("slot_locks"))
+    else:
+        original = ranked if ranked is not None else revision.request(**inputs, selection=selection)[0]
     selected = choose(recipe["selector"], [draft[a:b] for a, b in original])
     if ranked is None and (recipe.get("paradigm") == "hybrid" or recipe.get("program")):
         try:
@@ -193,6 +207,9 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
     targets = [original[i] for i in selected]
     if len(targets) > 16 or len(set(targets)) != len(targets):
         raise EditorError(0)
+    if pilot:
+        # Let the selector inspect every eligible site before bounding the writer.
+        targets = sorted(targets[:3])
     elapsed = time.monotonic() - start
     replies = []
     attempts = []
@@ -226,6 +243,8 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         complete_replies=len(replies),
         malformed_or_truncated_replies=len(attempts) - len(replies),
     )
+    if pilot:
+        stats.update(pool_size=len(original), requested=len(selected), selection=selection)
     rejected = []
     options = []
     edits = []
@@ -276,6 +295,10 @@ def execute_slots(bus, task, inputs, recipe, *, ranked=None, original_draft=None
         edits.append(options[i])
     output = select_edits(draft, edits, policy="revision")
     rewritten = output["rewritten_text"]
+    if pilot and not locks_intact(
+        draft, rewritten, bus.config.get("slot_locks")
+    ):
+        raise EditorError(len(attempts), "protected_text")
 
     def splice(items):
         body = draft

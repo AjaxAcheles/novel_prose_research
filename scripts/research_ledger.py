@@ -94,6 +94,20 @@ class Ledger:
             slot = digest([arm, task, stage, index, resource])
             if slot in slots and slots[slot]["logical"] != logical:
                 raise ValueError("Changed in-flight request")
+            # These campaigns have a single dispatcher. A saved response may
+            # still be reconciled, but a different send must wait for it.
+            if key not in attempts or attempts[key]["status"] == "refused":
+                if any(a["status"] not in ("verified", "refused") for a in attempts.values()):
+                    raise Pending("Unsettled attempt, reconcile before dispatch")
+                # Check *before* send, including when a previous ledger was
+                # lost. Otherwise a duplicate is detected only after billing.
+                replies = {p.stem for p in self.root.glob("?" * 64 + ".json")}
+                verified = {k for k, a in attempts.items() if a["status"] == "verified"}
+                if replies != verified or any(
+                    s["key"] not in attempts and s["key"] not in state.get("unsent", ())
+                    for s in slots.values()
+                ):
+                    raise Pending("Reservation and reply inventory differ")
             if slot not in slots:
                 if (
                     sum(s["arm"] == arm and s["resource"] == resource for s in slots.values())
