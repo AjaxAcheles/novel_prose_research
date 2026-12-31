@@ -29,6 +29,9 @@ datasets/
 !/scripts/datasets/build_tmas_benchmark/
 /scripts/datasets/build_tmas_benchmark/*
 !/scripts/datasets/build_tmas_benchmark/*.py
+!/scripts/datasets/local_research/
+/scripts/datasets/local_research/*
+!/scripts/datasets/local_research/*.py
 data/
 runs/
 *.epub
