@@ -583,3 +583,243 @@ class Branch(TestCase):
         x = self.run_case(discovery, test, tape)
         self.assertEqual(x["status"], "control_regression")
         self.assertFalse(x["winner"])
+
+
+class ReadingV2(TestCase):
+    def _reply(
+        self,
+        *,
+        choice="A",
+        confidence="medium",
+        extent="line",
+        cost="none",
+        tradeoff="",
+        evidence=(),
+    ):
+        return encode(
+            dict(
+                choice=choice,
+                confidence=confidence,
+                extent=extent,
+                cost=cost,
+                tradeoff=tradeoff,
+                evidence=list(evidence),
+                voice=choice if choice in ("A", "B") else "equal",
+                rhythm="equal",
+                subtext="equal",
+                repetition="equal",
+                pacing="equal",
+                diction="equal",
+            )
+        )
+
+    def _item(self, packet, raw, session):
+        from scripts.main4.common import sha
+
+        return dict(request=sha(encode(packet)), response=raw, session=session)
+
+    def test_schema_enforces_max_items_without_mutating_v1(self):
+        from scripts.main4_calibration import reading
+        from scripts.main4_readers import reading_v2
+
+        props = reading_v2.FORM["properties"]
+        self.assertEqual(props["evidence"]["maxItems"], 2)
+        self.assertNotIn("maxItems", reading.FORM["properties"]["evidence"])
+        self.assertNotIn("anyOf", reading_v2.FORM)
+        self.assertNotIn("maxLength", encode(reading_v2.FORM))
+        self.assertNotIn("minItems", props["evidence"])
+
+    def test_evidence_counts_and_length_bounds(self):
+        from scripts.main4_readers import reading_v2
+
+        x = "The bell clanged. Mara froze. Rain hit the tin."
+        y = "The bell rang. Mara paused. Rain struck the tin."
+        p0, p1 = reading_v2.pair("", x, y)
+        three = [
+            dict(a="clanged", b="rang", effect="Sharper sound."),
+            dict(a="froze", b="paused", effect="Calmer reaction."),
+            dict(a="hit the tin", b="struck the tin", effect="Stronger verb."),
+        ]
+        # parse_form fails closed on 3 items; _orientation grades it invalid_evidence without crashing.
+        raw_three = self._reply(choice="A", evidence=three)
+        with self.assertRaises(ValueError):
+            reading_v2.parse_form(raw_three)
+        self.assertFalse(reading_v2.judgment_loop(raw_three))
+        graded = reading_v2.reconcile(
+            "",
+            x,
+            y,
+            [
+                self._item(p0, raw_three, "s1"),
+                self._item(
+                    p1,
+                    self._reply(choice="B", evidence=[dict(a="rang", b="clanged", effect="Ok.")]),
+                    "s2",
+                ),
+            ],
+        )
+        self.assertEqual(graded["net"], "withhold")
+        self.assertEqual(graded["votes"][0]["problem"], "invalid_evidence")
+        self.assertIsNone(graded["votes"][1]["problem"])
+
+        # equal with 0 citations passes; equal with 1 or 3 citations is unexpected_evidence.
+        raw_eq_ok = self._reply(choice="equal", evidence=[])
+        raw_eq_bad = self._reply(choice="equal", evidence=three[:1])
+        raw_eq_three = self._reply(choice="equal", evidence=three)
+        self.assertEqual(
+            reading_v2.reconcile(
+                "",
+                x,
+                y,
+                [self._item(p0, raw_eq_ok, "s3"), self._item(p1, raw_eq_ok, "s4")],
+            )["net"],
+            "tie",
+        )
+        for bad_raw in (raw_eq_bad, raw_eq_three):
+            bad_eq = reading_v2.reconcile(
+                "",
+                x,
+                y,
+                [self._item(p0, bad_raw, "s5"), self._item(p1, raw_eq_ok, "s6")],
+            )
+            self.assertEqual(bad_eq["net"], "withhold")
+            self.assertEqual(bad_eq["votes"][0]["problem"], "unexpected_evidence")
+
+        # 245-char tradeoff and nonempty tradeoff with cost="none" fail cost_evidence.
+        raw_long_cost = self._reply(
+            choice="A", cost="minor_acceptable", tradeoff="t" * 245, evidence=three[:1]
+        )
+        raw_none_cost = self._reply(choice="A", cost="none", tradeoff="oops", evidence=three[:1])
+        for raw_bad in (raw_long_cost, raw_none_cost):
+            out = reading_v2._orientation("", x, y, 0, self._item(p0, raw_bad, "s7"))
+            self.assertEqual(out["problem"], "cost_evidence")
+
+        # 185-char quote and 245-char effect fail invalid_evidence.
+        raw_long_quote = self._reply(
+            choice="A", evidence=[dict(a="x" * 185, b="rang", effect="Short.")]
+        )
+        raw_long_effect = self._reply(
+            choice="A", evidence=[dict(a="clanged", b="rang", effect="e" * 245)]
+        )
+        for raw_bad in (raw_long_quote, raw_long_effect):
+            out = reading_v2._orientation("", x, y, 0, self._item(p0, raw_bad, "s8"))
+            self.assertEqual(out["problem"], "invalid_evidence")
+
+        # judgment_loop accepts valid v2 replies, catches genuine loops, rejects malformed JSON.
+        raw_ok = self._reply(choice="A", evidence=three[:1])
+        raw_loop = self._reply(
+            choice="A",
+            evidence=[dict(a="clanged", b="rang", effect="again " * 10)],
+        )
+        self.assertFalse(reading_v2.judgment_loop(raw_ok))
+        self.assertTrue(reading_v2.judgment_loop(raw_loop))
+        with self.assertRaises(ValueError):
+            reading_v2.judgment_loop("{}")
+
+    def test_screen_v2_sessions_and_ten_dyad_reconcile(self):
+        from scripts.datasets.local_research.view import token
+        from scripts.main4_readers import reading_v2, screen, screen_v2
+
+        def r(y, net, faults=()):
+            return dict(
+                yes=y, raw="candidate" if y else "other", net=net, loops=0, faults=list(faults)
+            )
+
+        # R1 screen.decide still halts on 1 invalid; screen_v2.decide counts invalid sessions.
+        self.assertEqual(
+            screen.decide([r(True, "withhold", ("invalid_evidence",))], 14)["stop"], "measurement"
+        )
+        one_bad = screen_v2.decide([r(True, "withhold", ("invalid_evidence",))], 12)
+        self.assertIsNone(one_bad["stop"])
+        self.assertEqual(one_bad["counts"]["invalid"], 1)
+        self.assertEqual(one_bad["unseen"], 19)
+        two_same_pair = screen_v2.decide(
+            [r(True, "withhold", ("invalid_evidence", "invalid_evidence"))], 12
+        )
+        self.assertEqual(two_same_pair["stop"], "measurement")
+        self.assertEqual(two_same_pair["counts"]["invalid"], 2)
+        two_pairs = screen_v2.decide(
+            [
+                r(True, "withhold", ("invalid_evidence",)),
+                r(False, "withhold", ("unexpected_evidence",)),
+            ],
+            12,
+        )
+        self.assertEqual(two_pairs["stop"], "measurement")
+        # 10-dyad thresholds: 8/10 raw, 6/10 qualified, 5 net, <=1 false.
+        all_ok = [r(y, "candidate" if y else "other") for _ in range(10) for y in (True, False)]
+        self.assertEqual(screen_v2.decide(all_ok, 12)["decision"], "supervised_only")
+        # R2 records a failed qualification without stopping the diagnostic.
+        for records, ref, size, cause in [
+            (all_ok, 20, 10, "baseline"),
+            ([r(True, "withhold")] * 5, 12, 10, "candidate_qualified"),
+            ([dict(r(False, "candidate"), raw="candidate")] * 2, 12, 10, "false_approval"),
+            ([r(True, "withhold")] * 6, 14, 12, "candidate_qualified"),
+        ]:
+            failed = screen_v2.decide(records, ref, pairs_per_class=size)
+            self.assertIn(cause, failed["failed_at"])
+            self.assertEqual(failed["decision"], "hold")
+            self.assertIsNone(failed["stop"])
+
+        # End-to-end 10-dyad (20-pair, 40-packet) reconcile under R2.
+        plan = dict(
+            version=screen_v2.VERSION,
+            reader=reading_v2.VERSION,
+            authorized=0,
+            reference=12,
+            max_invalid=2,
+            keys=[],
+            requests=[],
+        )
+        packets = []
+        items = []
+        three = [
+            dict(a="clanged", b="rang", effect="Sharper sound."),
+            dict(a="froze", b="paused", effect="Calmer reaction."),
+            dict(a="hit the tin", b="struck the tin", effect="Stronger verb."),
+        ]
+        for i in range(20):
+            a = f"The bell clanged. Mara froze. Rain hit the tin near gate {i}."
+            b = f"The bell rang. Mara paused. Rain struck the tin near gate {i}."
+            first = i % 2
+            plan["keys"].append(dict(group=i, first=first, yes=i % 2 == 0))
+            p0, p1 = reading_v2.pair("", a, b)
+            ordered = [p0, p1] if first == 0 else [p1, p0]
+            packets.extend(ordered)
+            if i == 0:
+                # Session 0 returns 3 valid citations -> invalid_evidence (1), must NOT crash or halt!
+                r_first = self._reply(choice="A", evidence=three)
+                r_second = self._reply(
+                    choice="B", evidence=[dict(a="rang", b="clanged", effect="Sharper sound.")]
+                )
+            else:
+                ev0 = [dict(a="clanged", b="rang", effect="Sharper sound.")]
+                ev1 = [dict(a="rang", b="clanged", effect="Sharper sound.")]
+                r_c0 = self._reply(choice="A" if i % 2 == 0 else "B", evidence=ev0)
+                r_c1 = self._reply(choice="B" if i % 2 == 0 else "A", evidence=ev1)
+                r_first, r_second = (r_c0, r_c1) if first == 0 else (r_c1, r_c0)
+            i0 = self._item(ordered[0], r_first, f"sess-{i}-0")
+            i1 = self._item(ordered[1], r_second, f"sess-{i}-1")
+            plan["requests"].extend([i0["request"], i1["request"]])
+            items.extend([i0, i1])
+
+        out = screen_v2.reconcile(plan, packets, items[:4], token(plan))
+        self.assertIsNone(out["stop"])
+        self.assertEqual(out["counts"]["invalid"], 1)
+        self.assertEqual(out["counts"]["other_qualified"], 1)
+        self.assertEqual(out["table"], {"edit_withhold": 1, "draft_other": 1})
+        # Also verify passing two 3-citation sessions in pair 0 halts cleanly at invalid=2.
+        both_bad = [
+            items[0],
+            self._item(
+                packets[1],
+                self._reply(
+                    choice="B",
+                    evidence=[dict(a=e["b"], b=e["a"], effect=e["effect"]) for e in three],
+                ),
+                "sess-0-1-bad",
+            ),
+        ]
+        halted = screen_v2.reconcile(plan, packets, both_bad, token(plan))
+        self.assertEqual(halted["stop"], "measurement")
+        self.assertEqual(halted["counts"]["invalid"], 2)
